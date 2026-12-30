@@ -2,6 +2,7 @@ package com.meowmelody.music.data
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
 import com.meowmelody.music.domain.AppearancePreset
 import com.meowmelody.music.domain.MeowMelodyBackup
 import com.meowmelody.music.domain.Playlist
@@ -43,7 +44,7 @@ class BackupManager(
             val excluded = database.extrasDao().getExcludedFolders()
 
             val backup = MeowMelodyBackup(
-                version = 1,
+                version = CURRENT_BACKUP_VERSION,
                 exportedAtMs = System.currentTimeMillis(),
                 customization = customization,
                 customPresets = presets,
@@ -62,7 +63,7 @@ class BackupManager(
             output.use { stream ->
                 stream.write(json.encodeToString(backup).toByteArray(Charsets.UTF_8))
             }
-            "Backup exported (${playlists.size} playlists, ${backup.favoriteTrackIds.size} favorites)"
+            "Backup v$CURRENT_BACKUP_VERSION exported (${playlists.size} playlists, ${backup.favoriteTrackIds.size} favorites)"
         }
     }
 
@@ -71,49 +72,62 @@ class BackupManager(
             val input = context.contentResolver.openInputStream(uri)
                 ?: error("Unable to open selected backup file")
             val content = input.use { it.readBytes().toString(Charsets.UTF_8) }
+            require(content.isNotBlank()) { "Selected backup file is empty" }
             val backup = json.decodeFromString<MeowMelodyBackup>(content)
+            require(backup.version in 1..CURRENT_BACKUP_VERSION) {
+                "Unsupported backup version (${backup.version})"
+            }
 
+            // Apply all database changes atomically so partial imports can never corrupt data
+            database.withTransaction {
+                val trackDao = database.trackDao()
+                val allIds = (backup.favoriteTrackIds + backup.ratings.keys + backup.notes.keys + backup.tags.keys).toSet()
+                for (trackId in allIds) {
+                    val existing = trackDao.getUserMeta(trackId) ?: TrackUserMetaEntity(trackId = trackId)
+                    trackDao.upsertUserMeta(
+                        existing.copy(
+                            isFavorite = if (trackId in backup.favoriteTrackIds) true else existing.isFavorite,
+                            rating = backup.ratings[trackId]?.coerceIn(0, 5) ?: existing.rating,
+                            notes = backup.notes[trackId] ?: existing.notes,
+                            personalTags = backup.tags[trackId] ?: existing.personalTags
+                        )
+                    )
+                }
+
+                val playlistDao = database.playlistDao()
+                val existingNames = playlistDao.getAllPlaylists().map { it.name }.toSet()
+                for (pl in backup.playlists) {
+                    val cleanName = pl.name.ifBlank { "Restored Playlist" }
+                    val targetName = if (cleanName in existingNames) "$cleanName (Restored)" else cleanName
+                    val newId = playlistDao.insertPlaylist(
+                        PlaylistEntity(
+                            name = targetName,
+                            description = pl.description,
+                            createdAtMs = pl.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                    playlistDao.replacePlaylistTracks(newId, pl.trackIds, System.currentTimeMillis())
+                }
+
+                val extrasDao = database.extrasDao()
+                backup.lyricsOverrides.forEach { (trackId, text) ->
+                    if (text.isNotBlank()) {
+                        extrasDao.upsertLyrics(LyricsCacheEntity(trackId = trackId, rawText = text, sourceLabel = "Restored"))
+                    }
+                }
+                backup.excludedFolders.forEach { path ->
+                    if (path.isNotBlank()) {
+                        extrasDao.excludeFolder(ExcludedFolderEntity(path))
+                    }
+                }
+            }
+
+            // Persist preferences after database transaction succeeds
             preferences.saveCustomization(backup.customization)
             backup.customPresets.forEach { preset -> preferences.saveCustomPreset(preset) }
             if (backup.equalizerProfiles.isNotEmpty()) {
                 preferences.saveEqualizerProfiles(backup.equalizerProfiles)
-            }
-
-            val trackDao = database.trackDao()
-            val allIds = (backup.favoriteTrackIds + backup.ratings.keys + backup.notes.keys + backup.tags.keys).toSet()
-            for (trackId in allIds) {
-                val existing = trackDao.getUserMeta(trackId) ?: TrackUserMetaEntity(trackId = trackId)
-                trackDao.upsertUserMeta(
-                    existing.copy(
-                        isFavorite = if (trackId in backup.favoriteTrackIds) true else existing.isFavorite,
-                        rating = backup.ratings[trackId] ?: existing.rating,
-                        notes = backup.notes[trackId] ?: existing.notes,
-                        personalTags = backup.tags[trackId] ?: existing.personalTags
-                    )
-                )
-            }
-
-            val playlistDao = database.playlistDao()
-            val existingNames = playlistDao.getAllPlaylists().map { it.name }.toSet()
-            for (pl in backup.playlists) {
-                val targetName = if (pl.name in existingNames) "${pl.name} (Restored)" else pl.name
-                val newId = playlistDao.insertPlaylist(
-                    PlaylistEntity(
-                        name = targetName,
-                        description = pl.description,
-                        createdAtMs = pl.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                        updatedAtMs = System.currentTimeMillis()
-                    )
-                )
-                playlistDao.replacePlaylistTracks(newId, pl.trackIds, System.currentTimeMillis())
-            }
-
-            val extrasDao = database.extrasDao()
-            backup.lyricsOverrides.forEach { (trackId, text) ->
-                extrasDao.upsertLyrics(LyricsCacheEntity(trackId = trackId, rawText = text, sourceLabel = "Restored"))
-            }
-            backup.excludedFolders.forEach { path ->
-                extrasDao.excludeFolder(ExcludedFolderEntity(path))
             }
 
             "Restored v${backup.version} backup (${backup.playlists.size} playlists, ${backup.customPresets.size} presets)"
@@ -139,5 +153,9 @@ class BackupManager(
             preferences.saveCustomPreset(unique)
             unique
         }
+    }
+
+    companion object {
+        const val CURRENT_BACKUP_VERSION = 2
     }
 }

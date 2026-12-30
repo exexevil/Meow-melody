@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SearchHistoryEntity::class,
         PlayHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -46,6 +46,82 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration removing replayGainDb and adding volumeName on tracks,
+         * plus repeatMode on saved_queues. Preserves every track row and all user tables
+         * (playlists, favorites, ratings, notes, overrides, lyrics, bookmarks, history, queues).
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tracks_new` (
+                        `id` INTEGER NOT NULL,
+                        `contentUri` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `albumId` INTEGER NOT NULL,
+                        `albumArtist` TEXT NOT NULL,
+                        `genre` TEXT NOT NULL,
+                        `composer` TEXT NOT NULL,
+                        `trackNumber` INTEGER NOT NULL,
+                        `discNumber` INTEGER NOT NULL,
+                        `year` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `folderPath` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `dateAddedSec` INTEGER NOT NULL,
+                        `dateModifiedSec` INTEGER NOT NULL,
+                        `artworkUri` TEXT,
+                        `volumeName` TEXT NOT NULL DEFAULT 'external_primary',
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `tracks_new` (
+                        `id`, `contentUri`, `title`, `artist`, `album`, `albumId`, `albumArtist`,
+                        `genre`, `composer`, `trackNumber`, `discNumber`, `year`, `durationMs`,
+                        `sizeBytes`, `mimeType`, `folderPath`, `fileName`, `dateAddedSec`,
+                        `dateModifiedSec`, `artworkUri`, `volumeName`
+                    )
+                    SELECT
+                        `id`, `contentUri`, `title`, `artist`, `album`, `albumId`, `albumArtist`,
+                        `genre`, `composer`, `trackNumber`, `discNumber`, `year`, `durationMs`,
+                        `sizeBytes`, `mimeType`, `folderPath`, `fileName`, `dateAddedSec`,
+                        `dateModifiedSec`, `artworkUri`, 'external_primary'
+                    FROM `tracks`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `tracks`")
+                db.execSQL("ALTER TABLE `tracks_new` RENAME TO `tracks`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_albumId` ON `tracks` (`albumId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_dateAddedSec` ON `tracks` (`dateAddedSec`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_folderPath` ON `tracks` (`folderPath`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_artist` ON `tracks` (`artist`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracks_volumeName` ON `tracks` (`volumeName`)")
+
+                // Safely add repeatMode to saved_queues if missing
+                var hasRepeatMode = false
+                db.query("PRAGMA table_info(`saved_queues`)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIdx >= 0 && cursor.getString(nameIdx) == "repeatMode") {
+                            hasRepeatMode = true
+                            break
+                        }
+                    }
+                }
+                if (!hasRepeatMode) {
+                    db.execSQL("ALTER TABLE `saved_queues` ADD COLUMN `repeatMode` TEXT NOT NULL DEFAULT 'OFF'")
+                }
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -56,8 +132,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "meow_melody.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigrationOnDowngrade()
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

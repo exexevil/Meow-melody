@@ -14,7 +14,6 @@ import com.meowmelody.music.domain.EqualizerProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.math.pow
 
 data class AudioEffectsHardwareState(
     val attachedSessionId: Int = 0,
@@ -160,10 +159,11 @@ class AudioEffectsManager(context: Context) {
         }
     }
 
-    fun computeReplayGainLinearMultiplier(trackGainDb: Float?, preampDb: Float, enabled: Boolean): Float {
-        if (!enabled) return 1f
-        val totalDb = (trackGainDb ?: 0f) + preampDb
-        return 10f.pow(totalDb / 20f).coerceIn(0.25f, 2.0f)
+    fun refreshOutputNow() {
+        refreshOutputDevice()
+        lastAppliedProfile?.let { profile ->
+            if (activeSessionId > 0) applyProfile(profile)
+        }
     }
 
     private fun refreshOutputDevice() {

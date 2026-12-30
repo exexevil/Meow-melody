@@ -78,10 +78,10 @@ class AudioVisualizerEngine {
     private val workWindow = FloatArray(FFT_SIZE)
     private val crossfadeWorkWindow = FloatArray(FFT_SIZE)
 
-    // Ping-pong double buffers so UI reads a stable snapshot while DSP writes the opposite slot
-    private val magSlots = Array(2) { FloatArray(MAX_BANDS) }
-    private val peakSlots = Array(2) { FloatArray(MAX_BANDS) }
-    private val waveSlots = Array(2) { FloatArray(WAVEFORM_SIZE) }
+    // 4-slot ring buffer gives Compose UI >120ms safety headroom while staying zero-allocation
+    private val magSlots = Array(BUFFER_SLOTS) { FloatArray(MAX_BANDS) }
+    private val peakSlots = Array(BUFFER_SLOTS) { FloatArray(MAX_BANDS) }
+    private val waveSlots = Array(BUFFER_SLOTS) { FloatArray(WAVEFORM_SIZE) }
     private var slotIndex = 0
     private var lastBandCount = VisualizerFrame.DEFAULT_BAND_COUNT
 
@@ -251,7 +251,7 @@ class AudioVisualizerEngine {
     }
 
     private fun nextSlot(): Int {
-        slotIndex = slotIndex xor 1
+        slotIndex = (slotIndex + 1) % BUFFER_SLOTS
         return slotIndex
     }
 
@@ -317,10 +317,10 @@ class AudioVisualizerEngine {
 
                 val bands = activeBandCount.get().coerceIn(8, MAX_BANDS)
                 if (bands != lastBandCount) {
-                    magSlots[0].fill(0f)
-                    magSlots[1].fill(0f)
-                    peakSlots[0].fill(0f)
-                    peakSlots[1].fill(0f)
+                    for (s in 0 until BUFFER_SLOTS) {
+                        magSlots[s].fill(0f)
+                        peakSlots[s].fill(0f)
+                    }
                     lastBandCount = bands
                 }
 
@@ -572,5 +572,6 @@ class AudioVisualizerEngine {
         const val RING_CAPACITY = 8192
         const val MAX_BANDS = 64
         const val WAVEFORM_SIZE = 64
+        const val BUFFER_SLOTS = 4
     }
 }

@@ -65,6 +65,14 @@ import com.meowmelody.music.data.TrackUserMetaEntity
 import com.meowmelody.music.domain.AppearancePreset
 import com.meowmelody.music.domain.EqualizerProfile
 import com.meowmelody.music.domain.FullCustomizationState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
+import com.meowmelody.music.domain.NamedQueue
 import com.meowmelody.music.domain.NavDestinationId
 import com.meowmelody.music.domain.NavPlacement
 import com.meowmelody.music.domain.NavigationLogic
@@ -223,6 +231,18 @@ private fun MeowMelodyRootApp(
         }
     }
 
+    val lyricsTreeUriStr by container.preferences.lyricsTreeUriFlow.collectAsStateWithLifecycle(initialValue = null)
+    LaunchedEffect(lyricsTreeUriStr) {
+        container.lyricsRepository.setLyricsDirectoryUri(lyricsTreeUriStr?.let { Uri.parse(it) })
+    }
+
+    // Restore last playing queue on cold launch when preference is enabled and no external intent overrides it
+    LaunchedEffect(library.isLoaded, customization.playbackPrefs.resumePreviousQueueOnLaunch, initialExternalAudioUri) {
+        if (library.isLoaded && customization.playbackPrefs.resumePreviousQueueOnLaunch && initialExternalAudioUri == null) {
+            container.playbackController.restoreLastQueueIfIdle()
+        }
+    }
+
     // Handle external VIEW audio intent
     LaunchedEffect(initialExternalAudioUri) {
         initialExternalAudioUri?.let { uri ->
@@ -362,6 +382,19 @@ private fun MeowMelodyRootApp(
                 val res = container.lyricsRepository.importLyricsFromUri(current.id, uri)
                 res.onSuccess { loaded -> currentLyrics = loaded }
                     .onFailure { statusMessage = "Lyrics import failed: ${it.localizedMessage}" }
+            }
+        }
+    }
+
+    val pickLyricsFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            container.lyricsRepository.persistDirectoryPermission(uri)
+            scope.launch {
+                container.preferences.setLyricsTreeUri(uri.toString())
+                statusMessage = "Lyrics folder saved"
+                playbackMeta.currentTrack?.let { t ->
+                    currentLyrics = container.lyricsRepository.loadLyricsForTrack(t)
+                }
             }
         }
     }
@@ -557,7 +590,8 @@ private fun MeowMelodyRootApp(
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
                 onAddToPlaylist = { trackForPlaylist = it },
-                onEditMetadata = { trackForMetadata = it }
+                onEditMetadata = { trackForMetadata = it },
+                searchIndex = library.searchIndex
             )
             NavDestinationId.QUEUE -> QueueScreen(
                 queue = playbackMeta.queue,
@@ -567,6 +601,28 @@ private fun MeowMelodyRootApp(
                 onMoveItem = { from, to -> container.playbackController.moveQueueItem(from, to) },
                 onRemoveAt = { idx -> container.playbackController.removeFromQueue(idx) },
                 onClearQueue = { container.playbackController.clearQueue() },
+                onSaveQueueSnapshot = { name ->
+                    scope.launch {
+                        val posMs = container.playbackController.progressState.value.positionMs
+                        val trackIds = playbackMeta.queue.map { it.id }
+                        if (trackIds.isNotEmpty()) {
+                            container.queueRepository.saveQueue(
+                                NamedQueue(
+                                    id = "queue_${System.currentTimeMillis()}",
+                                    name = name,
+                                    trackIds = trackIds,
+                                    originalTrackIds = trackIds,
+                                    currentIndex = playbackMeta.currentQueueIndex.coerceIn(0, trackIds.lastIndex),
+                                    currentPositionMs = posMs,
+                                    isShuffled = playbackMeta.isShuffled,
+                                    repeatMode = playbackMeta.repeatMode,
+                                    sourceLabel = "Saved Snapshot"
+                                )
+                            )
+                            statusMessage = "Saved queue \"$name\""
+                        }
+                    }
+                },
                 onSaveQueueAsPlaylist = { name ->
                     scope.launch(Dispatchers.IO) {
                         val now = System.currentTimeMillis()
@@ -574,14 +630,15 @@ private fun MeowMelodyRootApp(
                             PlaylistEntity(name = name, createdAtMs = now, updatedAtMs = now)
                         )
                         container.database.playlistDao().replacePlaylistTracks(id, playbackMeta.queue.map { it.id }, now)
-                        statusMessage = "Saved queue as \"$name\""
+                        statusMessage = "Saved queue as playlist \"$name\""
                     }
                 },
                 onSwitchSavedQueue = { sq ->
-                    val restored = sq.trackIds.mapNotNull { library.trackMap[it] }
-                    if (restored.isNotEmpty()) {
-                        container.playbackController.playTracks(restored, sq.currentIndex, sq.isShuffled)
-                    }
+                    container.playbackController.restoreQueue(sq, autoPlay = true)
+                    statusMessage = "Restored queue \"${sq.name}\""
+                },
+                onDeleteSavedQueue = { qid ->
+                    scope.launch { container.queueRepository.deleteQueue(qid) }
                 }
             )
             NavDestinationId.SETTINGS -> SettingsScreen(
@@ -641,6 +698,15 @@ private fun MeowMelodyRootApp(
                 onClearArtworkCache = {
                     context.imageLoader.memoryCache?.clear()
                     statusMessage = "Artwork memory cache cleared"
+                },
+                lyricsFolderLabel = lyricsTreeUriStr?.substringAfterLast("%3A")?.substringAfterLast('/')?.ifBlank { "Selected" } ?: "Not selected",
+                onPickLyricsFolder = { pickLyricsFolderLauncher.launch(null) },
+                onClearLyricsFolder = {
+                    scope.launch {
+                        container.preferences.setLyricsTreeUri(null)
+                        container.lyricsRepository.setLyricsDirectoryUri(null)
+                        statusMessage = "Lyrics folder cleared"
+                    }
                 }
             )
             NavDestinationId.EQUALIZER -> EqualizerScreen(
@@ -665,6 +731,7 @@ private fun MeowMelodyRootApp(
                     scope.launch {
                         container.preferences.updateCustomization { it.copy(playbackPrefs = prefs) }
                         container.playbackController.setPlaybackSpeed(prefs.playbackSpeed, prefs.preservePitch)
+                        container.playbackController.setBalanceAndMono(prefs.stereoBalance, prefs.monoAudio)
                     }
                 },
                 onBack = { navigateTo(NavDestinationId.SETTINGS) }
@@ -922,6 +989,7 @@ private fun MeowMelodyRootApp(
                             scope.launch {
                                 container.preferences.updateCustomization { it.copy(playbackPrefs = prefs) }
                                 container.playbackController.setPlaybackSpeed(prefs.playbackSpeed, prefs.preservePitch)
+                                container.playbackController.setBalanceAndMono(prefs.stereoBalance, prefs.monoAudio)
                             }
                         },
                         onBack = { showEqualizer = false }
@@ -991,6 +1059,41 @@ private fun MeowMelodyRootApp(
                     },
                     onDismiss = { trackForMetadata = null }
                 )
+            }
+
+            // Dismissible playback error banner surfaced from PlaybackService / PlaybackController
+            playbackMeta.errorMessage?.let { errMsg ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    tonalElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = errMsg,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { container.playbackController.dismissError() }) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Dismiss error",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
             }
         }
     }

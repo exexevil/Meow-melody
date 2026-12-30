@@ -77,4 +77,32 @@ class LibraryLogicTest {
         val entries = LibraryLogic.parseM3uEntries(exported)
         assertEquals(listOf("content://audio/1", "content://audio/2"), entries)
     }
+
+    @Test
+    fun buildFoldersProducesDirectChildrenWithoutGrandchildren() {
+        val tracks = listOf(
+            Track(10, "content://audio/10", "RootSong", "A", "Alb", 1, folderPath = "/Music", fileName = "r.mp3"),
+            Track(11, "content://audio/11", "SubSong", "A", "Alb", 1, folderPath = "/Music/Pop", fileName = "s.mp3"),
+            Track(12, "content://audio/12", "DeepSong", "A", "Alb", 1, folderPath = "/Music/Pop/2026", fileName = "d.mp3")
+        )
+        val folders = LibraryLogic.buildFolders(tracks)
+        val root = folders.first { it.path == "/Music" }
+        val pop = folders.first { it.path == "/Music/Pop" }
+        assertEquals(listOf("/Music/Pop"), root.childFolders)
+        assertEquals(listOf("/Music/Pop/2026"), pop.childFolders)
+    }
+
+    @Test
+    fun searchIndexMatchesNormalizedFields() {
+        val albums = LibraryLogic.groupAlbums(sampleTracks)
+        val artists = LibraryLogic.groupArtists(sampleTracks)
+        val genres = LibraryLogic.groupGenres(sampleTracks)
+        val folders = LibraryLogic.buildFolders(sampleTracks)
+        val index = LibraryLogic.SearchIndex(sampleTracks, albums, artists, genres, folders)
+
+        val res = index.search("zEpHyR", emptyList())
+        assertEquals(listOf(1L), res.songs.map { it.id })
+        val empty = index.search("   ", emptyList())
+        assertTrue(empty.isEmpty)
+    }
 }

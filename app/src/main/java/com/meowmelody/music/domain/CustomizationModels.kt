@@ -141,6 +141,12 @@ enum class PlayerLayoutStyle(val displayName: String) {
 }
 
 @Serializable
+enum class PlayerThemeStyle(val displayName: String) {
+    STANDARD("Standard"),
+    KAWAII_ANIME("Kawaii Anime Player")
+}
+
+@Serializable
 enum class FloatingButtonShape(val displayName: String) {
     CIRCLE("Circle"),
     SQUIRCLE("Soft Rounded"),
@@ -242,6 +248,8 @@ data class PlayerSettings(
     val swipeDownToCollapse: Boolean = true,
     val doubleTapAction: DoubleTapArtworkAction = DoubleTapArtworkAction.FAVORITE,
     val showAudioBadge: Boolean = true,
+    val themeStyle: PlayerThemeStyle = PlayerThemeStyle.STANDARD,
+    val kawaiiReducedMotion: Boolean = false,
     val visualizer: VisualizerSettings = VisualizerSettings()
 )
 
@@ -316,8 +324,6 @@ data class PlaybackPrefs(
     val preservePitch: Boolean = true,
     val pauseOnHeadphoneDisconnect: Boolean = true,
     val resumePreviousQueueOnLaunch: Boolean = true,
-    val replayGainEnabled: Boolean = false,
-    val replayGainPreampDb: Float = 0f,
     val monoAudio: Boolean = false,
     val stereoBalance: Float = 0f
 )

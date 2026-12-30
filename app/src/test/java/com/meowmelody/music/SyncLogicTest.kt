@@ -88,4 +88,25 @@ class SyncLogicTest {
         assertFalse(SyncLogic.isFolderExcluded("/storage/emulated/0/RecordingsBackup", excluded))
         assertFalse(SyncLogic.isFolderExcluded("/storage/emulated/0/Music", excluded))
     }
+
+    @Test
+    fun stableTrackIdPreservesPrimaryAndAvoidsCrossVolumeCollisions() {
+        val primaryId = SyncLogic.stableTrackId("external_primary", 12345L)
+        assertEquals(12345L, primaryId)
+
+        val sd1Id = SyncLogic.stableTrackId("1A2B-3C4D", 12345L)
+        val sd2Id = SyncLogic.stableTrackId("9F8E-7D6C", 12345L)
+
+        assertTrue("Secondary volume IDs must not collide with primary", sd1Id != primaryId)
+        assertTrue("Different SD card volumes must not collide", sd1Id != sd2Id)
+        assertTrue("Secondary volume IDs must be deterministic", sd1Id == SyncLogic.stableTrackId("1a2b-3c4d", 12345L))
+    }
+
+    @Test
+    fun perVolumeStaleCheckLeavesOtherVolumesUntouched() {
+        val cachedPrimary = listOf(1L, 2L, 3L)
+        val activePrimary = setOf(1L, 3L)
+        val stalePrimary = SyncLogic.findStaleTrackIdsForVolume(cachedPrimary, activePrimary)
+        assertEquals(listOf(2L), stalePrimary)
+    }
 }

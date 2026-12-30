@@ -40,6 +40,7 @@ class PreferencesRepository(private val context: Context) {
         val SONG_SORT = stringPreferencesKey("song_sort_json")
         val SYNC_METADATA = stringPreferencesKey("sync_volume_metadata_json")
         val LAST_DESTINATION = stringPreferencesKey("last_destination_id")
+        val LYRICS_TREE_URI = stringPreferencesKey("lyrics_tree_uri")
     }
 
     val customizationFlow: Flow<FullCustomizationState> = context.meowDataStore.data.map { prefs ->
@@ -88,6 +89,17 @@ class PreferencesRepository(private val context: Context) {
 
     val lastDestinationFlow: Flow<String?> = context.meowDataStore.data.map { prefs ->
         prefs[Keys.LAST_DESTINATION]
+    }
+
+    val lyricsTreeUriFlow: Flow<String?> = context.meowDataStore.data.map { prefs ->
+        prefs[Keys.LYRICS_TREE_URI]
+    }
+
+    suspend fun setLyricsTreeUri(uriString: String?) {
+        context.meowDataStore.edit { prefs ->
+            if (uriString.isNullOrBlank()) prefs.remove(Keys.LYRICS_TREE_URI)
+            else prefs[Keys.LYRICS_TREE_URI] = uriString
+        }
     }
 
     suspend fun getSyncVolumeStates(): List<com.meowmelody.music.domain.SyncVolumeState> {

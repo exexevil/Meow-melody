@@ -85,14 +85,19 @@ object LibraryLogic {
     fun buildFolders(tracks: List<Track>): List<FolderNode> {
         val byPath = tracks.groupBy { it.folderPath.trimEnd('/').ifBlank { "/" } }
         val allPaths = byPath.keys.sorted()
+        val childrenByParent = HashMap<String, MutableList<String>>(allPaths.size)
+        for (path in allPaths) {
+            if (path == "/") continue
+            val parent = path.substringBeforeLast('/', "").ifBlank { null }
+            if (parent != null) {
+                childrenByParent.getOrPut(parent) { ArrayList(2) }.add(path)
+            }
+        }
         return allPaths.map { path ->
             val folderTracks = byPath[path].orEmpty().sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
             val name = path.substringAfterLast('/').ifBlank { "Root" }
             val parent = path.substringBeforeLast('/', "").ifBlank { null }
-            val directChildren = allPaths.filter { candidate ->
-                candidate != path && candidate.startsWith("$path/") &&
-                    !candidate.removePrefix("$path/").contains('/')
-            }
+            val directChildren = childrenByParent[path].orEmpty()
             FolderNode(
                 path = path,
                 name = name,
@@ -106,6 +111,61 @@ object LibraryLogic {
         }
     }
 
+    /**
+     * Pre-normalized library search index built once per structural library snapshot
+     * so keystrokes scan pre-lowercased strings without allocating per-row copies.
+     */
+    class SearchIndex(
+        tracks: List<Track>,
+        albums: List<Album>,
+        artists: List<Artist>,
+        genres: List<GenreGroup>,
+        folders: List<FolderNode>
+    ) {
+        private class IndexedItem<T>(val item: T, val haystack: String)
+
+        private val trackEntries = tracks.map {
+            IndexedItem(
+                it,
+                buildString(64) {
+                    append(it.title.lowercase(Locale.ROOT)).append('\n')
+                    append(it.artist.lowercase(Locale.ROOT)).append('\n')
+                    append(it.album.lowercase(Locale.ROOT)).append('\n')
+                    if (it.personalTags.isNotEmpty()) append(it.personalTags.lowercase(Locale.ROOT))
+                }
+            )
+        }
+        private val albumEntries = albums.map {
+            IndexedItem(
+                it,
+                "${it.title.lowercase(Locale.ROOT)}\n${it.artist.lowercase(Locale.ROOT)}"
+            )
+        }
+        private val artistEntries = artists.map { IndexedItem(it, it.name.lowercase(Locale.ROOT)) }
+        private val genreEntries = genres.map { IndexedItem(it, it.name.lowercase(Locale.ROOT)) }
+        private val folderEntries = folders.map {
+            IndexedItem(
+                it,
+                "${it.name.lowercase(Locale.ROOT)}\n${it.path.lowercase(Locale.ROOT)}"
+            )
+        }
+
+        fun search(query: String, playlists: List<Playlist>): SearchResults {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) return SearchResults()
+            val needle = trimmed.lowercase(Locale.ROOT)
+            return SearchResults(
+                query = trimmed,
+                songs = trackEntries.filter { it.haystack.contains(needle) }.map { it.item },
+                albums = albumEntries.filter { it.haystack.contains(needle) }.map { it.item },
+                artists = artistEntries.filter { it.haystack.contains(needle) }.map { it.item },
+                genres = genreEntries.filter { it.haystack.contains(needle) }.map { it.item },
+                folders = folderEntries.filter { it.haystack.contains(needle) }.map { it.item },
+                playlists = playlists.filter { it.name.lowercase(Locale.ROOT).contains(needle) }
+            )
+        }
+    }
+
     fun searchLibrary(
         query: String,
         tracks: List<Track>,
@@ -115,28 +175,7 @@ object LibraryLogic {
         folders: List<FolderNode>,
         playlists: List<Playlist>
     ): SearchResults {
-        val needle = query.trim().lowercase(Locale.ROOT)
-        if (needle.isEmpty()) return SearchResults()
-        return SearchResults(
-            query = query.trim(),
-            songs = tracks.filter {
-                it.title.lowercase(Locale.ROOT).contains(needle) ||
-                    it.artist.lowercase(Locale.ROOT).contains(needle) ||
-                    it.album.lowercase(Locale.ROOT).contains(needle) ||
-                    it.personalTags.lowercase(Locale.ROOT).contains(needle)
-            },
-            albums = albums.filter {
-                it.title.lowercase(Locale.ROOT).contains(needle) ||
-                    it.artist.lowercase(Locale.ROOT).contains(needle)
-            },
-            artists = artists.filter { it.name.lowercase(Locale.ROOT).contains(needle) },
-            genres = genres.filter { it.name.lowercase(Locale.ROOT).contains(needle) },
-            folders = folders.filter {
-                it.name.lowercase(Locale.ROOT).contains(needle) ||
-                    it.path.lowercase(Locale.ROOT).contains(needle)
-            },
-            playlists = playlists.filter { it.name.lowercase(Locale.ROOT).contains(needle) }
-        )
+        return SearchIndex(tracks, albums, artists, genres, folders).search(query, playlists)
     }
 
     fun findPotentialDuplicates(tracks: List<Track>): List<DuplicateGroup> {

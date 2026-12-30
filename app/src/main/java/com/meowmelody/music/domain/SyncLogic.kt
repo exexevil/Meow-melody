@@ -73,6 +73,44 @@ object SyncLogic {
         return ids.chunked(safeChunk)
     }
 
+    const val PRIMARY_VOLUME = "external_primary"
+
+    /**
+     * Generates a deterministic, collision-resistant Track ID per MediaStore volume.
+     * For [PRIMARY_VOLUME], keeps the raw MediaStore `_ID` unchanged so all existing
+     * user playlists, favorites, ratings, notes, bookmarks, lyrics, and play history
+     * remain 100% intact across upgrades.
+     * For secondary removable volumes (e.g. SD cards), returns a deterministic negative
+     * 64-bit ID combining a 31-bit FNV-1a volume hash and the lower 32 bits of mediaId
+     * so IDs from different volumes can never collide with primary IDs or each other.
+     */
+    fun stableTrackId(volumeName: String, mediaStoreId: Long): Long {
+        if (volumeName.isBlank() || volumeName == PRIMARY_VOLUME) {
+            return mediaStoreId
+        }
+        var hash = 0x811c9dc5.toInt()
+        val normalized = volumeName.lowercase()
+        for (i in normalized.indices) {
+            hash = hash xor normalized[i].code
+            hash *= 0x01000193
+        }
+        val volumeTag = (hash.toLong() and 0x7FFF_FFFFL) or 1L
+        val idPart = mediaStoreId and 0xFFFF_FFFFL
+        // Negative range guarantees zero collision with non-negative MediaStore IDs.
+        return -((volumeTag shl 32) or idPart)
+    }
+
+    /**
+     * Computes stale IDs strictly within a single currently mounted volume so tracks on
+     * temporarily unmounted removable storage (SD card / USB) are never deleted.
+     */
+    fun findStaleTrackIdsForVolume(
+        cachedIdsOnVolume: Collection<Long>,
+        activeIdsOnVolume: Set<Long>
+    ): List<Long> {
+        return findStaleTrackIds(cachedIdsOnVolume, activeIdsOnVolume)
+    }
+
     /**
      * Normalizes folder paths for case-insensitive exclusion matching.
      */

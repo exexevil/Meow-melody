@@ -45,11 +45,40 @@ interface TrackDao {
     @Query("DELETE FROM tracks")
     suspend fun clearAllTracks()
 
+    @Query("SELECT id FROM tracks WHERE volumeName = :volumeName")
+    suspend fun getTrackIdsByVolume(volumeName: String): List<Long>
+
+    @Query("SELECT id, dateModifiedSec FROM tracks WHERE volumeName = :volumeName")
+    suspend fun getTrackTimestampsByVolume(volumeName: String): List<TrackTimestampRow>
+
+    @Query("SELECT COUNT(*) FROM tracks WHERE volumeName = :volumeName")
+    suspend fun getTrackCountByVolume(volumeName: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUserMeta(meta: TrackUserMetaEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlayHistory(entry: PlayHistoryEntity)
+
+    @Query(
+        "DELETE FROM play_history WHERE id NOT IN (" +
+            "SELECT id FROM play_history ORDER BY playedAtMs DESC LIMIT :keepCount" +
+            ")"
+    )
+    suspend fun trimPlayHistory(keepCount: Int = 500)
+
+    @Transaction
+    suspend fun recordVerifiedPlay(trackId: Long, nowMs: Long) {
+        val current = getUserMeta(trackId) ?: TrackUserMetaEntity(trackId = trackId)
+        upsertUserMeta(
+            current.copy(
+                playCount = current.playCount + 1,
+                lastPlayedMs = nowMs
+            )
+        )
+        insertPlayHistory(PlayHistoryEntity(trackId = trackId, playedAtMs = nowMs))
+        trimPlayHistory(500)
+    }
 }
 
 data class TrackTimestampRow(
@@ -107,6 +136,9 @@ interface QueueDao {
 
     @Query("SELECT * FROM saved_queues")
     suspend fun getAllQueues(): List<SavedQueueEntity>
+
+    @Query("SELECT * FROM saved_queues WHERE id = :id")
+    suspend fun getQueueById(id: String): SavedQueueEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQueue(queue: SavedQueueEntity)

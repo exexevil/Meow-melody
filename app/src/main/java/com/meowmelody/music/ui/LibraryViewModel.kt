@@ -41,6 +41,7 @@ data class LibraryDerivedState(
     val favorites: List<Track> = emptyList(),
     val mostPlayed: List<Track> = emptyList(),
     val trackMap: Map<Long, Track> = emptyMap(),
+    val searchIndex: LibraryLogic.SearchIndex? = null,
     val isLoaded: Boolean = false
 )
 
@@ -76,7 +77,8 @@ class LibraryViewModel(
         var favorites: List<Track> = emptyList(),
         var playStatsHash: Int = 0,
         var recentlyPlayed: List<Track> = emptyList(),
-        var mostPlayed: List<Track> = emptyList()
+        var mostPlayed: List<Track> = emptyList(),
+        var searchIndex: LibraryLogic.SearchIndex? = null
     )
 
     private val cache = StructuralCache()
@@ -133,6 +135,13 @@ class LibraryViewModel(
             cache.folders = LibraryLogic.buildFolders(visible)
             cache.duplicateGroups = LibraryLogic.findPotentialDuplicates(visible)
             cache.recentlyAdded = visible.sortedByDescending { it.dateAddedSec }.take(12)
+            cache.searchIndex = LibraryLogic.SearchIndex(
+                visible,
+                cache.albums,
+                cache.artists,
+                cache.genres,
+                cache.folders
+            )
             visible
         } else {
             // Structural grouping unchanged — update only transient track metadata references
@@ -180,6 +189,7 @@ class LibraryViewModel(
             favorites = favorites,
             mostPlayed = mostPlayed,
             trackMap = trackMap,
+            searchIndex = cache.searchIndex,
             isLoaded = true
         )
     }

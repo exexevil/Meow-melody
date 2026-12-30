@@ -36,11 +36,18 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import com.meowmelody.music.domain.SearchResults
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,12 +83,27 @@ fun SearchScreen(
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onEditMetadata: (Track) -> Unit
+    onEditMetadata: (Track) -> Unit,
+    searchIndex: LibraryLogic.SearchIndex? = null
 ) {
     var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf(SearchResults()) }
     val accent = LocalMeowAccent.current
-    val results = remember(query, tracks, albums, artists, genres, folders, playlists) {
-        LibraryLogic.searchLibrary(query, tracks, albums, artists, genres, folders, playlists)
+
+    LaunchedEffect(query, searchIndex, playlists, tracks) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            results = SearchResults()
+            return@LaunchedEffect
+        }
+        delay(90L)
+        results = withContext(Dispatchers.Default) {
+            if (searchIndex != null) {
+                searchIndex.search(trimmed, playlists)
+            } else {
+                LibraryLogic.searchLibrary(trimmed, tracks, albums, artists, genres, folders, playlists)
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
@@ -197,11 +219,14 @@ fun QueueScreen(
     onMoveItem: (Int, Int) -> Unit,
     onRemoveAt: (Int) -> Unit,
     onClearQueue: () -> Unit,
+    onSaveQueueSnapshot: (String) -> Unit,
     onSaveQueueAsPlaylist: (String) -> Unit,
-    onSwitchSavedQueue: (NamedQueue) -> Unit
+    onSwitchSavedQueue: (NamedQueue) -> Unit,
+    onDeleteSavedQueue: (String) -> Unit
 ) {
     val accent = LocalMeowAccent.current
-    var showSaveDialog by remember { mutableStateOf(false) }
+    var showSavePlaylistDialog by remember { mutableStateOf(false) }
+    var showSaveQueueDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         Row(
@@ -213,7 +238,10 @@ fun QueueScreen(
                 Text("${queue.size} tracks up next", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (queue.isNotEmpty()) {
-                IconButton(onClick = { showSaveDialog = true }) {
+                IconButton(onClick = { showSaveQueueDialog = true }) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = "Save queue snapshot")
+                }
+                IconButton(onClick = { showSavePlaylistDialog = true }) {
                     Icon(Icons.Rounded.Save, contentDescription = "Save queue as playlist")
                 }
                 IconButton(onClick = onClearQueue) {
@@ -231,7 +259,18 @@ fun QueueScreen(
                     FilterChip(
                         selected = false,
                         onClick = { onSwitchSavedQueue(sq) },
-                        label = { Text("${sq.name} (${sq.trackIds.size})") }
+                        label = { Text("${sq.name} (${sq.trackIds.size})") },
+                        trailingIcon = if (sq.id != "default_queue") {
+                            {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Delete saved queue",
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { onDeleteSavedQueue(sq.id) }
+                                )
+                            }
+                        } else null
                     )
                 }
             }
@@ -287,18 +326,40 @@ fun QueueScreen(
         }
     }
 
-    if (showSaveDialog) {
-        var name by remember { mutableStateOf("My Queue") }
+    if (showSaveQueueDialog) {
+        var name by remember { mutableStateOf("Saved Queue") }
         AlertDialog(
-            onDismissRequest = { showSaveDialog = false },
+            onDismissRequest = { showSaveQueueDialog = false },
+            title = { Text("Save Queue Snapshot") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Saves current tracks, position, shuffle, and repeat mode so you can resume later.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Queue name") })
+                }
+            },
+            confirmButton = {
+                Button(enabled = name.isNotBlank(), onClick = { onSaveQueueSnapshot(name.trim()); showSaveQueueDialog = false }) { Text("Save Queue") }
+            },
+            dismissButton = { TextButton(onClick = { showSaveQueueDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showSavePlaylistDialog) {
+        var name by remember { mutableStateOf("My Playlist") }
+        AlertDialog(
+            onDismissRequest = { showSavePlaylistDialog = false },
             title = { Text("Save Queue as Playlist") },
             text = {
                 OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Playlist name") })
             },
             confirmButton = {
-                Button(enabled = name.isNotBlank(), onClick = { onSaveQueueAsPlaylist(name.trim()); showSaveDialog = false }) { Text("Save") }
+                Button(enabled = name.isNotBlank(), onClick = { onSaveQueueAsPlaylist(name.trim()); showSavePlaylistDialog = false }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showSaveDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showSavePlaylistDialog = false }) { Text("Cancel") } }
         )
     }
 }

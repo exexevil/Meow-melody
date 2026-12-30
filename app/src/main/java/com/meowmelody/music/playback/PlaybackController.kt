@@ -14,6 +14,9 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.meowmelody.music.audio.AudioVisualizerEngine
+import com.meowmelody.music.audio.VisualizerConsumer
+import com.meowmelody.music.domain.NamedQueue
+import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.domain.PlaybackMetadataState
 import com.meowmelody.music.domain.PlaybackProgressState
 import com.meowmelody.music.domain.RepeatMode
@@ -32,12 +35,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Lifecycle-safe MediaController client communicating with [PlaybackService].
+ * Lifecycle-safe, command-queued MediaController client communicating with [PlaybackService].
  *
- * Splits low-frequency [metadataState] from high-frequency [progressState] so 300ms
- * seek-bar ticks NEVER recompose library lists, navigation bars, or the root scaffold.
- * Also pauses the progress polling coroutine automatically whenever playback pauses
- * or zero UI subscribers are observing progress.
+ * Guarantees:
+ * - Commands issued while connecting (e.g. cold-launch ACTION_VIEW or rapid taps) are queued
+ *   in [PlaybackHelpers.PlaybackCommandQueue] with sequence tokens so stale requests never
+ *   overwrite newer ones.
+ * - Failed connection futures are cleared and retried cleanly instead of getting stuck.
+ * - External URIs produce valid [Track] metadata entries so Now Playing and controls work.
+ * - Playback errors surfaced from [PlaybackServiceBridge] are exposed via [metadataState].
+ * - Low-frequency [metadataState] stays strictly separated from 300ms [progressState] ticks.
  */
 class PlaybackController(
     private val context: Context,
@@ -50,6 +57,13 @@ class PlaybackController(
     private var progressJob: Job? = null
     private var cachedTrackMap: Map<Long, Track> = emptyMap()
     private var lastVisualizerCommandActive: Boolean? = null
+    private var externalTrackCache: Track? = null
+    private var connectAttemptGeneration = 0L
+
+    private val commandQueue = PlaybackHelpers.PlaybackCommandQueue()
+
+    private var foregroundVisualizerWanted = false
+    private var globalBackgroundWanted = false
 
     private val _metadataState = MutableStateFlow(PlaybackMetadataState())
     val metadataState: StateFlow<PlaybackMetadataState> = _metadataState.asStateFlow()
@@ -81,13 +95,19 @@ class PlaybackController(
             }
         }
         scope.launch {
+            PlaybackServiceBridge.errorMessage.collect { msg ->
+                if (msg != _metadataState.value.errorMessage) {
+                    _metadataState.value = _metadataState.value.copy(errorMessage = msg)
+                }
+            }
+        }
+        scope.launch {
             visualizerEngine.status.collect { st ->
                 if (_metadataState.value.visualizerStatus != st) {
                     _metadataState.value = _metadataState.value.copy(visualizerStatus = st)
                 }
             }
         }
-        // Automatically pause/resume the progress ticker based on active UI collectors
         scope.launch {
             _progressState.subscriptionCount.collect { count ->
                 if (count > 0 && controller?.isPlaying == true) {
@@ -100,22 +120,67 @@ class PlaybackController(
     }
 
     fun connect() {
+        if (controller != null) return
         if (controllerFuture != null) return
+        val attemptId = ++connectAttemptGeneration
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         controllerFuture = future
         future.addListener(
             {
-                runCatching {
-                    val mediaController = future.get()
-                    controller = mediaController
-                    attachListener(mediaController)
-                    syncMetadataAndProgress()
-                    lastVisualizerCommandActive?.let { sendVisualizerActiveCommand(it) }
+                if (attemptId != connectAttemptGeneration) return@addListener
+                val mediaController = try {
+                    future.get()
+                } catch (t: Throwable) {
+                    controllerFuture = null
+                    controller = null
+                    PlaybackServiceBridge.postError("Could not connect to playback service. Tap play to retry.")
+                    return@addListener
                 }
+                controller = mediaController
+                attachListener(mediaController)
+                syncMetadataAndProgress()
+                lastVisualizerCommandActive?.let { sendVisualizerActiveCommand(it) }
+                flushPendingCommands()
             },
             ContextCompat.getMainExecutor(context)
         )
+    }
+
+    private fun ensureConnectedAndRun(tag: String, action: (MediaController) -> Unit) {
+        val player = controller
+        if (player != null) {
+            action(player)
+        } else {
+            commandQueue.enqueueAction(tag) {
+                controller?.let(action)
+            }
+            connect()
+        }
+    }
+
+    private fun flushPendingCommands() {
+        val player = controller ?: return
+        val pending = commandQueue.drain()
+        for (cmd in pending) {
+            when (cmd) {
+                is PlaybackHelpers.PendingCommand.PlayTracks -> {
+                    val tracks = cmd.trackIds.mapNotNull { cachedTrackMap[it] }
+                    if (tracks.isNotEmpty()) {
+                        executePlayTracks(player, tracks, cmd.startIndex, cmd.shuffle)
+                    }
+                }
+                is PlaybackHelpers.PendingCommand.PlaySingleUri -> {
+                    executePlaySingleUri(player, Uri.parse(cmd.uri), cmd.title, cmd.artist)
+                }
+                is PlaybackHelpers.PendingCommand.RestoreQueue -> {
+                    sendRestoreQueueCommand(player, cmd.queueId, cmd.autoPlay)
+                }
+                is PlaybackHelpers.PendingCommand.Action -> {
+                    cmd.block()
+                }
+            }
+        }
     }
 
     fun updateTrackCatalog(tracks: List<Track>) {
@@ -125,24 +190,22 @@ class PlaybackController(
         }
     }
 
-    private var foregroundVisualizerWanted = false
-    private var globalBackgroundWanted = false
+    fun dismissError() {
+        PlaybackServiceBridge.clearError()
+        if (_metadataState.value.errorMessage != null) {
+            _metadataState.value = _metadataState.value.copy(errorMessage = null)
+        }
+    }
 
     fun setVisualizerActive(active: Boolean) {
         foregroundVisualizerWanted = active
-        visualizerEngine.setConsumerActive(
-            com.meowmelody.music.audio.VisualizerConsumer.FOREGROUND_VISUALIZER,
-            active
-        )
+        visualizerEngine.setConsumerActive(VisualizerConsumer.FOREGROUND_VISUALIZER, active)
         dispatchCombinedVisualizerDemand()
     }
 
     fun setGlobalBackgroundConsumerActive(active: Boolean) {
         globalBackgroundWanted = active
-        visualizerEngine.setConsumerActive(
-            com.meowmelody.music.audio.VisualizerConsumer.GLOBAL_BACKGROUND,
-            active
-        )
+        visualizerEngine.setConsumerActive(VisualizerConsumer.GLOBAL_BACKGROUND, active)
         dispatchCombinedVisualizerDemand()
     }
 
@@ -203,7 +266,8 @@ class PlaybackController(
         val player = controller ?: return
         val currentTrackDuration = _metadataState.value.currentTrack?.durationMs ?: 0L
         val nextPos = player.currentPosition.coerceAtLeast(0L)
-        val nextDur = player.duration.coerceAtLeast(currentTrackDuration)
+        val rawDur = player.duration
+        val nextDur = if (rawDur > 0L) rawDur else currentTrackDuration
         val cur = _progressState.value
         if (cur.positionMs != nextPos || cur.durationMs != nextDur) {
             _progressState.value = PlaybackProgressState(positionMs = nextPos, durationMs = nextDur)
@@ -215,14 +279,29 @@ class PlaybackController(
         val count = player.mediaItemCount
         val queue = ArrayList<Track>(count)
         for (idx in 0 until count) {
-            val id = player.getMediaItemAt(idx).mediaId.toLongOrNull()
-            if (id != null) {
-                cachedTrackMap[id]?.let { queue.add(it) }
+            val item = player.getMediaItemAt(idx)
+            val id = item.mediaId.toLongOrNull()
+            val resolved = if (id != null) {
+                cachedTrackMap[id] ?: itemToFallbackTrack(item, id)
+            } else {
+                externalTrackCache?.takeIf { item.mediaId.startsWith("external_") }
+                    ?: itemToFallbackTrack(item, item.mediaId.hashCode().toLong())
             }
+            queue.add(resolved)
         }
+        val currentItem = player.currentMediaItem
         val currentIdx = player.currentMediaItemIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-        val currentTrack = player.currentMediaItem?.mediaId?.toLongOrNull()?.let { cachedTrackMap[it] }
-            ?: queue.getOrNull(currentIdx)
+        val currentTrack = when {
+            currentItem == null -> null
+            currentItem.mediaId.toLongOrNull() != null -> {
+                val cid = currentItem.mediaId.toLong()
+                cachedTrackMap[cid] ?: queue.getOrNull(currentIdx) ?: itemToFallbackTrack(currentItem, cid)
+            }
+            currentItem.mediaId.startsWith("external_") -> {
+                externalTrackCache ?: itemToFallbackTrack(currentItem, currentItem.mediaId.hashCode().toLong())
+            }
+            else -> queue.getOrNull(currentIdx)
+        }
 
         val repeatMode = when (player.repeatMode) {
             Player.REPEAT_MODE_ONE -> RepeatMode.ONE
@@ -253,83 +332,199 @@ class PlaybackController(
         }
     }
 
-    fun playTracks(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
+    private fun itemToFallbackTrack(item: MediaItem, syntheticId: Long): Track {
+        val meta = item.mediaMetadata
+        return Track(
+            id = syntheticId,
+            contentUri = item.localConfiguration?.uri?.toString().orEmpty(),
+            title = meta.title?.toString().orEmpty().ifBlank { "Audio File" },
+            artist = meta.artist?.toString().orEmpty().ifBlank { "External Audio" },
+            album = meta.albumTitle?.toString().orEmpty().ifBlank { "External" },
+            albumId = -1L,
+            artworkUri = meta.artworkUri?.toString()
+        )
+    }
+
+    fun playTracks(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, sourceLabel: String = "Library") {
         if (tracks.isEmpty()) return
-        val player = controller ?: run {
+        val player = controller
+        if (player == null) {
+            commandQueue.enqueuePlayTracks(
+                trackIds = tracks.map { it.id },
+                startIndex = startIndex,
+                shuffle = shuffle,
+                sourceLabel = sourceLabel
+            )
             connect()
             return
         }
+        executePlayTracks(player, tracks, startIndex, shuffle)
+    }
+
+    private fun executePlayTracks(player: MediaController, tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
+        externalTrackCache = null
+        dismissError()
         val items = tracks.map { it.toMediaItem() }
-        player.setMediaItems(items, startIndex.coerceIn(0, items.lastIndex), 0L)
+        val safeIdx = startIndex.coerceIn(0, items.lastIndex)
+        player.setMediaItems(items, safeIdx, 0L)
         player.shuffleModeEnabled = shuffle
         player.prepare()
         player.play()
         syncMetadataAndProgress()
     }
 
-    fun playSingleUri(uri: Uri, title: String) {
-        val player = controller ?: return
+    fun playSingleUri(uri: Uri, title: String, artist: String = "External Audio") {
+        val player = controller
+        if (player == null) {
+            commandQueue.enqueuePlaySingleUri(uri.toString(), title, artist)
+            connect()
+            return
+        }
+        executePlaySingleUri(player, uri, title, artist)
+    }
+
+    private fun executePlaySingleUri(player: MediaController, uri: Uri, title: String, artist: String) {
+        dismissError()
+        val idStr = "external_${uri.toString().hashCode()}"
+        externalTrackCache = Track(
+            id = idStr.hashCode().toLong(),
+            contentUri = uri.toString(),
+            title = title.ifBlank { "Audio File" },
+            artist = artist,
+            album = "External Audio",
+            albumId = -1L
+        )
         val item = MediaItem.Builder()
-            .setMediaId("external_${uri.hashCode()}")
+            .setMediaId(idStr)
             .setUri(uri)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title.ifBlank { "Audio File" })
+                    .setArtist(artist)
+                    .setIsPlayable(true)
+                    .build()
+            )
             .build()
         player.setMediaItem(item)
         player.prepare()
         player.play()
+        syncMetadataAndProgress()
+    }
+
+    fun restoreQueue(queue: NamedQueue, autoPlay: Boolean = false) {
+        val player = controller
+        if (player == null) {
+            commandQueue.enqueueRestoreQueue(queue.id, autoPlay)
+            connect()
+            return
+        }
+        val tracks = queue.trackIds.mapNotNull { cachedTrackMap[it] }
+        if (tracks.isEmpty()) {
+            sendRestoreQueueCommand(player, queue.id, autoPlay)
+            return
+        }
+        externalTrackCache = null
+        dismissError()
+        val items = tracks.map { it.toMediaItem() }
+        val safeIdx = queue.currentIndex.coerceIn(0, items.lastIndex)
+        player.setMediaItems(items, safeIdx, queue.currentPositionMs.coerceAtLeast(0L))
+        player.shuffleModeEnabled = queue.isShuffled
+        player.repeatMode = when (queue.repeatMode) {
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+        }
+        player.prepare()
+        if (autoPlay) player.play() else player.pause()
+        syncMetadataAndProgress()
+    }
+
+    fun restoreLastQueueIfIdle() {
+        val player = controller
+        if (player == null) {
+            commandQueue.enqueueRestoreQueue(QueueRepository.ACTIVE_QUEUE_ID, autoPlay = false)
+            connect()
+            return
+        }
+        if (player.mediaItemCount == 0) {
+            sendRestoreQueueCommand(player, QueueRepository.ACTIVE_QUEUE_ID, autoPlay = false)
+        }
+    }
+
+    private fun sendRestoreQueueCommand(player: MediaController, queueId: String, autoPlay: Boolean) {
+        val args = Bundle().apply {
+            putString(PlaybackService.EXTRA_QUEUE_ID, queueId)
+            putBoolean(PlaybackService.EXTRA_AUTO_PLAY, autoPlay)
+        }
+        player.sendCustomCommand(SessionCommand(PlaybackService.CMD_RESTORE_QUEUE, Bundle.EMPTY), args)
     }
 
     fun togglePlayPause() {
-        val player = controller ?: return
-        if (player.isPlaying) {
-            player.sendCustomCommand(SessionCommand(PlaybackService.CMD_FADE_PAUSE, Bundle.EMPTY), Bundle.EMPTY)
-        } else {
-            player.prepare()
-            player.play()
+        ensureConnectedAndRun("togglePlayPause") { player ->
+            if (player.isPlaying) {
+                player.sendCustomCommand(SessionCommand(PlaybackService.CMD_FADE_PAUSE, Bundle.EMPTY), Bundle.EMPTY)
+            } else {
+                if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                    player.prepare()
+                }
+                player.play()
+            }
         }
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
-        syncProgressOnly()
+        controller?.let {
+            it.seekTo(positionMs.coerceAtLeast(0L))
+            syncProgressOnly()
+        }
     }
 
     fun next() {
-        val player = controller ?: return
-        if (player.hasNextMediaItem()) {
-            player.seekToNextMediaItem()
-            player.play()
+        ensureConnectedAndRun("next") { player ->
+            if (player.hasNextMediaItem()) {
+                player.seekToNextMediaItem()
+                player.play()
+            }
         }
     }
 
     fun previous() {
-        val player = controller ?: return
-        if (player.currentPosition > 3000L) {
-            player.seekTo(0L)
-            syncProgressOnly()
-        } else if (player.hasPreviousMediaItem()) {
-            player.seekToPreviousMediaItem()
+        ensureConnectedAndRun("previous") { player ->
+            if (player.currentPosition > 3000L) {
+                player.seekTo(0L)
+                syncProgressOnly()
+            } else if (player.hasPreviousMediaItem()) {
+                player.seekToPreviousMediaItem()
+            } else {
+                player.seekTo(0L)
+            }
         }
     }
 
     fun toggleShuffle() {
-        val player = controller ?: return
-        player.shuffleModeEnabled = !player.shuffleModeEnabled
-        syncMetadataAndProgress()
+        ensureConnectedAndRun("toggleShuffle") { player ->
+            player.shuffleModeEnabled = !player.shuffleModeEnabled
+            syncMetadataAndProgress()
+        }
     }
 
     fun cycleRepeatMode() {
-        val player = controller ?: return
-        player.repeatMode = when (player.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+        ensureConnectedAndRun("cycleRepeatMode") { player ->
+            player.repeatMode = when (player.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
+            syncMetadataAndProgress()
         }
-        syncMetadataAndProgress()
     }
 
     fun addNext(track: Track) {
-        val player = controller ?: return
+        val player = controller
+        if (player == null) {
+            playTracks(listOf(track))
+            return
+        }
         if (player.mediaItemCount == 0) {
             playTracks(listOf(track))
         } else {
@@ -340,8 +535,12 @@ class PlaybackController(
     }
 
     fun addToQueue(tracks: List<Track>) {
-        val player = controller ?: return
         if (tracks.isEmpty()) return
+        val player = controller
+        if (player == null) {
+            playTracks(tracks)
+            return
+        }
         if (player.mediaItemCount == 0) {
             playTracks(tracks)
         } else {
@@ -368,6 +567,7 @@ class PlaybackController(
 
     fun clearQueue() {
         controller?.clearMediaItems()
+        externalTrackCache = null
         syncMetadataAndProgress()
     }
 
@@ -377,35 +577,55 @@ class PlaybackController(
         syncMetadataAndProgress()
     }
 
-    fun setSleepTimerDuration(durationMs: Long) {
-        val args = Bundle().apply {
-            putString(PlaybackService.EXTRA_TIMER_MODE, SleepTimerMode.DURATION.name)
-            putLong(PlaybackService.EXTRA_TIMER_DURATION_MS, durationMs)
+    fun setBalanceAndMono(balance: Float, monoAudio: Boolean) {
+        ensureConnectedAndRun("balanceMono") { player ->
+            val args = Bundle().apply {
+                putFloat(PlaybackService.EXTRA_STEREO_BALANCE, balance.coerceIn(-1f, 1f))
+                putBoolean(PlaybackService.EXTRA_MONO_AUDIO, monoAudio)
+            }
+            player.sendCustomCommand(SessionCommand(PlaybackService.CMD_SET_AUDIO_BALANCE, Bundle.EMPTY), args)
         }
-        controller?.sendCustomCommand(SessionCommand(PlaybackService.CMD_SET_SLEEP_TIMER, Bundle.EMPTY), args)
+    }
+
+    fun setSleepTimerDuration(durationMs: Long) {
+        ensureConnectedAndRun("sleepDuration") { player ->
+            val args = Bundle().apply {
+                putString(PlaybackService.EXTRA_TIMER_MODE, SleepTimerMode.DURATION.name)
+                putLong(PlaybackService.EXTRA_TIMER_DURATION_MS, durationMs)
+            }
+            player.sendCustomCommand(SessionCommand(PlaybackService.CMD_SET_SLEEP_TIMER, Bundle.EMPTY), args)
+        }
     }
 
     fun setSleepTimerEndOfTrack() {
-        val args = Bundle().apply {
-            putString(PlaybackService.EXTRA_TIMER_MODE, SleepTimerMode.END_OF_TRACK.name)
+        ensureConnectedAndRun("sleepEot") { player ->
+            val args = Bundle().apply {
+                putString(PlaybackService.EXTRA_TIMER_MODE, SleepTimerMode.END_OF_TRACK.name)
+            }
+            player.sendCustomCommand(SessionCommand(PlaybackService.CMD_SET_SLEEP_TIMER, Bundle.EMPTY), args)
         }
-        controller?.sendCustomCommand(SessionCommand(PlaybackService.CMD_SET_SLEEP_TIMER, Bundle.EMPTY), args)
     }
 
     fun setSleepTimerTrackCount(count: Int) {
-        val args = Bundle().apply {
-            putString(PlaybackService.EXTRA_TIMER_MODE, SleepTimerMode.TRACK_COUNT.name)
-            putInt(PlaybackService.EXTRA_TIMER_TRACK_COUNT, count)
+        ensureConnectedAndRun("sleepCount") { player ->
+            val args = Bundle().apply {
+                putString(PlaybackService.EXTRA_TIMER_MODE, SleepTimerMode.TRACK_COUNT.name)
+                putInt(PlaybackService.EXTRA_TIMER_TRACK_COUNT, count)
+            }
+            player.sendCustomCommand(SessionCommand(PlaybackService.CMD_SET_SLEEP_TIMER, Bundle.EMPTY), args)
         }
-        controller?.sendCustomCommand(SessionCommand(PlaybackService.CMD_SET_SLEEP_TIMER, Bundle.EMPTY), args)
     }
 
     fun cancelSleepTimer() {
-        controller?.sendCustomCommand(SessionCommand(PlaybackService.CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY), Bundle.EMPTY)
+        ensureConnectedAndRun("sleepCancel") { player ->
+            player.sendCustomCommand(SessionCommand(PlaybackService.CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY), Bundle.EMPTY)
+        }
     }
 
     fun release() {
+        connectAttemptGeneration += 1L
         stopProgressTicker()
+        commandQueue.clear()
         attachedListener?.let { listener ->
             controller?.removeListener(listener)
         }

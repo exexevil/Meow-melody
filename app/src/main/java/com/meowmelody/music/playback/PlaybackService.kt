@@ -3,7 +3,9 @@ package com.meowmelody.music.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -13,6 +15,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -26,16 +29,19 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import com.meowmelody.music.MainActivity
 import com.meowmelody.music.MeowMelodyApp
 import com.meowmelody.music.audio.AudioVisualizerEngine
-import com.meowmelody.music.data.PlayHistoryEntity
-import com.meowmelody.music.data.TrackUserMetaEntity
+import com.meowmelody.music.audio.BalanceAndMonoAudioProcessor
+import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.domain.PlaybackPrefs
+import com.meowmelody.music.domain.RepeatMode
 import com.meowmelody.music.domain.SleepTimerMode
 import com.meowmelody.music.widgets.BaseMeowMelodyWidgetProvider
 import com.meowmelody.music.widgets.WidgetSnapshot
 import com.meowmelody.music.widgets.WidgetStateStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,46 +50,65 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
  * Singleton background playback engine built on Jetpack Media3 MediaLibraryService + ExoPlayer.
  *
- * Key upgrades:
- * - Injects Media3 [TeeAudioProcessor] into BOTH main ExoPlayer and crossfade deck via
- *   [DefaultRenderersFactory.buildAudioSink] for zero-RECORD_AUDIO live PCM visualization.
- * - Dynamically toggles [TrackSelectionParameters.AudioOffloadPreferences]: disables offload
- *   only while the visualizer is actively consuming PCM, preserving battery when hidden.
- * - Routes dominant crossfade deck energy smoothly to [AudioVisualizerEngine].
- * - Preserves gapless playback, sleep timer, Bluetooth/headphone disconnect handling,
- *   Android Auto browse tree, audio effects, and home-screen widget updates.
+ * Architecture highlights:
+ * - Zero volume normalization / ReplayGain: outputs faithful audio with optional user EQ/effects.
+ * - Real [BalanceAndMonoAudioProcessor] + read-only [TeeAudioProcessor] in both decks.
+ * - Preserves battery-friendly [TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED]
+ *   whenever no visualizer consumer is active.
+ * - Explicit [PlaybackHelpers.CrossfadeStateMachine] with cancellation-safe `finally` cleanup.
+ * - Meaningful listening threshold via [PlaybackHelpers.PlayCountTracker] (ignores rapid skips).
+ * - Full Media3 1.5.1 `onPlaybackResumption(session, controller, isForPlayback)` queue restoration.
+ * - Bounded-retry error handling with user-friendly error messages via [PlaybackServiceBridge].
+ * - Debounced active queue snapshot persistence in Room.
  */
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var player: ExoPlayer
     private lateinit var visualizerEngine: AudioVisualizerEngine
+    private lateinit var queueRepository: QueueRepository
+    private val mainBalanceProcessor = BalanceAndMonoAudioProcessor()
+    private val crossfadeBalanceProcessor = BalanceAndMonoAudioProcessor()
     private var crossfadeDeckPlayer: ExoPlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private lateinit var sleepTimerManager: SleepTimerManager
 
+    private val crossfadeMachine = PlaybackHelpers.CrossfadeStateMachine()
+    private val playCountTracker = PlaybackHelpers.PlayCountTracker()
+
     private var fadeJob: Job? = null
-    private var crossfadeJob: Job? = null
+    private var crossfadeMonitorJob: Job? = null
+    private var activeCrossfadeJob: Job? = null
+    private var playCountTickerJob: Job? = null
+    private var snapshotSaveJob: Job? = null
+
     private var currentPrefs = PlaybackPrefs()
     private var sleepVolumeScale = 1f
     private var baseUserVolume = 1f
-    private var isCrossfading = false
     private var visualizerRequestedActive = false
+    private var hasPausedOnceThisSession = false
+    private var consecutiveErrorCount = 0
+    private var lastRetriedMediaId: String? = null
 
     private val becomingNoisyReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
                 currentPrefs.pauseOnHeadphoneDisconnect &&
-                ::player.isInitialized &&
-                player.isPlaying
+                ::player.isInitialized
             ) {
-                player.pause()
+                cancelActiveCrossfade("noisy_disconnect")
+                if (player.isPlaying) {
+                    player.pause()
+                }
             }
         }
     }
@@ -92,13 +117,17 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         val container = (application as MeowMelodyApp).container
         visualizerEngine = container.visualizerEngine
+        queueRepository = container.queueRepository
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        player = ExoPlayer.Builder(this, createVisualizerRenderersFactory(visualizerEngine.mainBufferSink))
+        player = ExoPlayer.Builder(
+            this,
+            createAudioRenderersFactory(mainBalanceProcessor, visualizerEngine.mainBufferSink)
+        )
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -121,6 +150,7 @@ class PlaybackService : MediaLibraryService() {
                 applyEffectiveVolume()
             },
             onTimerExpired = {
+                cancelActiveCrossfade("sleep_timer")
                 fadeOutAndPause()
             }
         )
@@ -134,36 +164,125 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    cancelActiveCrossfade("manual_transition")
+                }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     sleepTimerManager.notifyTrackTransition()
+                    // When gapless is explicitly disabled, perform a crisp reset fade boundary
+                    if (!currentPrefs.gaplessPlayback && currentPrefs.crossfadeDurationMs <= 0 && !crossfadeMachine.isActive) {
+                        animatePlayerVolume(from = 0.0f, to = 1f, durationMs = 220)
+                    }
                 }
+                consecutiveErrorCount = 0
                 val trackId = mediaItem?.mediaId?.toLongOrNull()
                 if (trackId != null) {
-                    serviceScope.launch(Dispatchers.IO) {
-                        val dao = container.database.trackDao()
-                        val meta = dao.getUserMeta(trackId) ?: TrackUserMetaEntity(trackId = trackId)
-                        val now = System.currentTimeMillis()
-                        dao.upsertUserMeta(meta.copy(playCount = meta.playCount + 1, lastPlayedMs = now))
-                        dao.insertPlayHistory(PlayHistoryEntity(trackId = trackId, playedAtMs = now))
+                    val durMs = player.duration.takeIf { it > 0L } ?: 0L
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                        playCountTracker.onTrackRepeated(trackId, durMs)
+                    } else {
+                        playCountTracker.onTrackStarted(trackId, durMs)
                     }
+                } else {
+                    playCountTracker.clear()
                 }
                 updateWidgetsFromPlayer()
                 scheduleCrossfadeMonitor()
+                scheduleQueueSnapshotSave()
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && crossfadeMachine.isActive) {
+                    cancelActiveCrossfade("user_seek")
+                }
+                if (reason == Player.DISCONTINUITY_REASON_REMOVE || reason == Player.DISCONTINUITY_REASON_SKIP) {
+                    scheduleQueueSnapshotSave()
+                }
+            }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                    if (crossfadeMachine.isActive) {
+                        cancelActiveCrossfade("queue_replaced")
+                    }
+                    scheduleQueueSnapshotSave()
+                }
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                crossfadeDeckPlayer?.repeatMode = repeatMode
+                scheduleCrossfadeMonitor()
+                scheduleQueueSnapshotSave()
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                crossfadeDeckPlayer?.shuffleModeEnabled = shuffleModeEnabled
+                scheduleCrossfadeMonitor()
+                scheduleQueueSnapshotSave()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                    cancelActiveCrossfade("playback_stopped")
+                    stopPlayCountTicker()
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 visualizerEngine.setPlaying(isPlaying)
-                if (isPlaying && currentPrefs.fadeInOnPlayMs > 0 && !isCrossfading) {
-                    animatePlayerVolume(from = 0.05f, to = 1f, durationMs = currentPrefs.fadeInOnPlayMs)
+                if (!isPlaying) {
+                    hasPausedOnceThisSession = true
+                    cancelActiveCrossfade("paused")
+                    stopPlayCountTicker()
+                    scheduleQueueSnapshotSave()
+                } else {
+                    PlaybackServiceBridge.clearError()
+                    val fadeMs = if (hasPausedOnceThisSession) {
+                        currentPrefs.fadeInOnResumeMs
+                    } else {
+                        currentPrefs.fadeInOnPlayMs
+                    }
+                    if (fadeMs > 0 && !crossfadeMachine.isActive) {
+                        animatePlayerVolume(from = 0.08f, to = 1f, durationMs = fadeMs)
+                    }
+                    startPlayCountTicker(container)
+                    scheduleCrossfadeMonitor()
                 }
                 updateWidgetsFromPlayer()
-                if (isPlaying) scheduleCrossfadeMonitor()
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (player.hasNextMediaItem()) {
+                cancelActiveCrossfade("player_error")
+                val currentItem = player.currentMediaItem
+                val title = currentItem?.mediaMetadata?.title?.toString().orEmpty()
+                val classified = PlaybackHelpers.classifyPlaybackError(
+                    errorCode = error.errorCode,
+                    trackTitle = title,
+                    message = error.message
+                )
+                PlaybackServiceBridge.postError(classified.userMessage)
+
+                val mediaId = currentItem?.mediaId
+                if (classified.retryable && mediaId != null && mediaId != lastRetriedMediaId && consecutiveErrorCount < 1) {
+                    lastRetriedMediaId = mediaId
+                    consecutiveErrorCount += 1
+                    player.prepare()
+                    player.play()
+                    return
+                }
+
+                consecutiveErrorCount += 1
+                if (classified.shouldSkipToNext && consecutiveErrorCount <= MAX_CONSECUTIVE_ERRORS && player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
                     player.prepare()
+                    player.play()
+                } else {
+                    player.stop()
+                    stopPlayCountTicker()
                 }
             }
         })
@@ -184,6 +303,9 @@ class PlaybackService : MediaLibraryService() {
         serviceScope.launch {
             container.preferences.customizationFlow.collect { state ->
                 currentPrefs = state.playbackPrefs
+                mainBalanceProcessor.updateSettings(currentPrefs.stereoBalance, currentPrefs.monoAudio)
+                crossfadeBalanceProcessor.updateSettings(currentPrefs.stereoBalance, currentPrefs.monoAudio)
+
                 val speed = currentPrefs.playbackSpeed.coerceIn(0.5f, 2.0f)
                 val targetParams = PlaybackParameters(
                     speed,
@@ -192,6 +314,8 @@ class PlaybackService : MediaLibraryService() {
                 if (player.playbackParameters != targetParams) {
                     player.playbackParameters = targetParams
                 }
+                crossfadeDeckPlayer?.playbackParameters = targetParams
+                scheduleCrossfadeMonitor()
             }
         }
 
@@ -210,11 +334,75 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun startPlayCountTicker(container: com.meowmelody.music.core.AppContainer) {
+        if (playCountTickerJob?.isActive == true) return
+        playCountTickerJob = serviceScope.launch {
+            var lastMs = System.currentTimeMillis()
+            while (isActive && player.isPlaying) {
+                delay(1_000L)
+                val now = System.currentTimeMillis()
+                val delta = (now - lastMs).coerceAtLeast(0L)
+                lastMs = now
+                if (!player.isPlaying) break
+                val dur = player.duration.takeIf { it > 0L } ?: 0L
+                // If duration arrived late from decoder, keep tracker aware
+                val trackId = player.currentMediaItem?.mediaId?.toLongOrNull()
+                if (trackId != null && !playCountTracker.isCounted()) {
+                    val thresholdHitId = playCountTracker.onPlayingTick(delta)
+                    if (thresholdHitId != null) {
+                        serviceScope.launch(Dispatchers.IO) {
+                            container.database.trackDao().recordVerifiedPlay(thresholdHitId, now)
+                        }
+                    }
+                } else if (trackId == null && dur >= 0L) {
+                    playCountTracker.clear()
+                }
+            }
+        }
+    }
+
+    private fun stopPlayCountTicker() {
+        playCountTickerJob?.cancel()
+        playCountTickerJob = null
+    }
+
+    private fun scheduleQueueSnapshotSave() {
+        snapshotSaveJob?.cancel()
+        snapshotSaveJob = serviceScope.launch {
+            delay(800L)
+            if (!::player.isInitialized || player.mediaItemCount == 0) return@launch
+            val ids = ArrayList<Long>(player.mediaItemCount)
+            for (i in 0 until player.mediaItemCount) {
+                player.getMediaItemAt(i).mediaId.toLongOrNull()?.let { ids.add(it) }
+            }
+            if (ids.isEmpty()) return@launch
+            val idx = player.currentMediaItemIndex.coerceIn(0, ids.lastIndex)
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val shuffled = player.shuffleModeEnabled
+            val repeat = when (player.repeatMode) {
+                Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+                Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+                else -> RepeatMode.OFF
+            }
+            launch(Dispatchers.IO) {
+                queueRepository.saveActiveSnapshot(
+                    trackIds = ids,
+                    currentIndex = idx,
+                    currentPositionMs = pos,
+                    isShuffled = shuffled,
+                    repeatMode = repeat
+                )
+            }
+        }
+    }
+
     /**
-     * Injects a read-only [TeeAudioProcessor] into ExoPlayer's audio sink pipeline so decoded PCM
-     * frames reach [AudioVisualizerEngine] directly with zero audio modification and zero mic permission.
+     * Injects [BalanceAndMonoAudioProcessor] and read-only [TeeAudioProcessor] into ExoPlayer's
+     * audio sink pipeline so mono/stereo balance and live PCM visualization both work cleanly
+     * with zero RECORD_AUDIO permission and zero volume normalization.
      */
-    private fun createVisualizerRenderersFactory(
+    private fun createAudioRenderersFactory(
+        balanceProcessor: BalanceAndMonoAudioProcessor,
         sink: TeeAudioProcessor.AudioBufferSink
     ): DefaultRenderersFactory {
         return object : DefaultRenderersFactory(this) {
@@ -226,15 +414,15 @@ class PlaybackService : MediaLibraryService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(TeeAudioProcessor(sink)))
+                    .setAudioProcessors(arrayOf(balanceProcessor, TeeAudioProcessor(sink)))
                     .build()
             }
         }
     }
 
     /**
-     * Disables compressed audio offload ONLY while the visualizer actively needs PCM frames.
-     * Re-enables offload preference when visualizer UI is closed to maximize battery efficiency.
+     * Disables compressed audio offload ONLY while a visualizer/reactive background consumer
+     * actively needs PCM frames. Preserves battery-saving offload mode when idle.
      */
     private fun applyAudioOffloadPreference(visualizerNeedsPcm: Boolean) {
         visualizerRequestedActive = visualizerNeedsPcm
@@ -266,14 +454,21 @@ class PlaybackService : MediaLibraryService() {
         when (intent?.action) {
             ACTION_WIDGET_PLAY_PAUSE -> {
                 if (player.isPlaying) fadeOutAndPause() else {
-                    player.prepare()
+                    if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                        player.prepare()
+                    }
                     player.play()
                 }
             }
             ACTION_WIDGET_NEXT -> {
-                if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                cancelActiveCrossfade("widget_next")
+                if (player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                    player.play()
+                }
             }
             ACTION_WIDGET_PREV -> {
+                cancelActiveCrossfade("widget_prev")
                 if (player.currentPosition > 3000L) player.seekTo(0L)
                 else if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
             }
@@ -286,67 +481,120 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun scheduleCrossfadeMonitor() {
-        crossfadeJob?.cancel()
+        crossfadeMonitorJob?.cancel()
         val fadeMs = currentPrefs.crossfadeDurationMs
-        if (fadeMs <= 0 || !player.hasNextMediaItem()) return
-        crossfadeJob = serviceScope.launch {
-            while (player.isPlaying) {
+        if (fadeMs < 120 || !player.isPlaying || player.repeatMode == Player.REPEAT_MODE_ONE || !player.hasNextMediaItem()) {
+            return
+        }
+        crossfadeMonitorJob = serviceScope.launch {
+            while (isActive && player.isPlaying) {
                 val duration = player.duration
                 val pos = player.currentPosition
                 if (duration > fadeMs + 1500L && pos > 0L) {
                     val remaining = duration - pos
-                    if (remaining <= fadeMs && !isCrossfading) {
-                        performCrossfadeToNext(fadeMs)
+                    if (remaining <= fadeMs && !crossfadeMachine.isActive && player.hasNextMediaItem()) {
+                        startCrossfadeToNext(fadeMs)
                         break
                     }
                 }
-                delay(300L)
+                delay(200L)
             }
         }
     }
 
-    private suspend fun performCrossfadeToNext(fadeMs: Int) {
-        val nextIndex = player.nextMediaItemIndex
-        if (nextIndex == C.INDEX_UNSET) return
-        val nextItem = player.getMediaItemAt(nextIndex)
-        isCrossfading = true
-
-        val outgoing = crossfadeDeckPlayer ?: ExoPlayer.Builder(
-            this,
-            createVisualizerRenderersFactory(visualizerEngine.crossfadeBufferSink)
-        ).build().also {
-            crossfadeDeckPlayer = it
-            if (visualizerRequestedActive) {
-                applyAudioOffloadPreference(visualizerNeedsPcm = true)
+    private fun cancelActiveCrossfade(@Suppress("UNUSED_PARAMETER") reason: String) {
+        crossfadeMonitorJob?.cancel()
+        crossfadeMonitorJob = null
+        activeCrossfadeJob?.cancel()
+        activeCrossfadeJob = null
+        crossfadeMachine.cancel()
+        crossfadeDeckPlayer?.let { deck ->
+            runCatching {
+                deck.stop()
+                deck.clearMediaItems()
             }
         }
-
-        outgoing.setMediaItem(nextItem)
-        outgoing.volume = 0f
-        outgoing.playbackParameters = player.playbackParameters
-        outgoing.prepare()
-        outgoing.play()
-
-        val steps = 20
-        val stepDelay = (fadeMs / steps).coerceAtLeast(30).toLong()
-        for (step in 1..steps) {
-            val progress = step.toFloat() / steps.toFloat()
-            player.volume = (1f - progress) * baseUserVolume * sleepVolumeScale
-            outgoing.volume = progress * baseUserVolume * sleepVolumeScale
-            visualizerEngine.setCrossfadeMix(progress)
-            delay(stepDelay)
-        }
-
-        val handoffPos = outgoing.currentPosition
-        outgoing.stop()
         visualizerEngine.setCrossfadeMix(0f)
-        player.seekTo(nextIndex, handoffPos)
-        player.volume = baseUserVolume * sleepVolumeScale
-        isCrossfading = false
-        scheduleCrossfadeMonitor()
+        if (::player.isInitialized) {
+            applyEffectiveVolume()
+        }
+    }
+
+    private fun startCrossfadeToNext(fadeMs: Int) {
+        val nextIndex = player.nextMediaItemIndex
+        if (nextIndex == C.INDEX_UNSET) return
+        val schedule = PlaybackHelpers.computeCrossfadeSchedule(fadeMs)
+        if (schedule.steps <= 0) return
+
+        activeCrossfadeJob?.cancel()
+        val token = crossfadeMachine.begin()
+
+        activeCrossfadeJob = serviceScope.launch {
+            var outgoing: ExoPlayer? = null
+            try {
+                val nextItem = player.getMediaItemAt(nextIndex)
+                val deck = crossfadeDeckPlayer ?: ExoPlayer.Builder(
+                    this@PlaybackService,
+                    createAudioRenderersFactory(crossfadeBalanceProcessor, visualizerEngine.crossfadeBufferSink)
+                ).build().also {
+                    crossfadeDeckPlayer = it
+                    applyAudioOffloadPreference(visualizerRequestedActive)
+                }
+                outgoing = deck
+                deck.setMediaItem(nextItem)
+                deck.volume = 0f
+                deck.playbackParameters = player.playbackParameters
+                deck.repeatMode = player.repeatMode
+                deck.shuffleModeEnabled = player.shuffleModeEnabled
+                deck.prepare()
+                deck.play()
+
+                if (!crossfadeMachine.markFading(token)) return@launch
+
+                for (step in 1..schedule.steps) {
+                    if (!isActive || !player.isPlaying || crossfadeMachine.generation != token) {
+                        return@launch
+                    }
+                    val progress = step.toFloat() / schedule.steps.toFloat()
+                    val targetVol = baseUserVolume * sleepVolumeScale
+                    player.volume = ((1f - progress) * targetVol).coerceIn(0f, 1f)
+                    deck.volume = (progress * targetVol).coerceIn(0f, 1f)
+                    visualizerEngine.setCrossfadeMix(progress)
+                    delay(schedule.stepDelayMs)
+                }
+
+                if (!crossfadeMachine.markCompleting(token)) return@launch
+                val handoffPos = deck.currentPosition.coerceAtLeast(0L)
+                deck.stop()
+                deck.clearMediaItems()
+                visualizerEngine.setCrossfadeMix(0f)
+                player.seekTo(nextIndex, handoffPos)
+                applyEffectiveVolume()
+                crossfadeMachine.finish(token)
+                scheduleCrossfadeMonitor()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Ensure main deck continues cleanly even if crossfade deck errors
+                outgoing?.stop()
+                outgoing?.clearMediaItems()
+                visualizerEngine.setCrossfadeMix(0f)
+                applyEffectiveVolume()
+                crossfadeMachine.finish(token)
+            } finally {
+                if (crossfadeMachine.generation == token && crossfadeMachine.isActive) {
+                    outgoing?.stop()
+                    outgoing?.clearMediaItems()
+                    visualizerEngine.setCrossfadeMix(0f)
+                    applyEffectiveVolume()
+                    crossfadeMachine.finish(token)
+                }
+            }
+        }
     }
 
     private fun fadeOutAndPause() {
+        cancelActiveCrossfade("fade_pause")
         val fadeMs = currentPrefs.fadeOutOnPauseMs
         if (fadeMs <= 0 || !player.isPlaying) {
             player.pause()
@@ -354,11 +602,11 @@ class PlaybackService : MediaLibraryService() {
         }
         fadeJob?.cancel()
         fadeJob = serviceScope.launch {
-            val steps = 12
+            val steps = (fadeMs / 25).coerceIn(4, 16)
             val startVol = player.volume
-            val delayMs = (fadeMs / steps).coerceAtLeast(16).toLong()
+            val delayMs = (fadeMs.toLong() / steps.toLong()).coerceAtLeast(16L)
             for (i in 1..steps) {
-                player.volume = startVol * (1f - i.toFloat() / steps.toFloat())
+                player.volume = (startVol * (1f - i.toFloat() / steps.toFloat())).coerceIn(0f, 1f)
                 delay(delayMs)
             }
             player.pause()
@@ -369,9 +617,10 @@ class PlaybackService : MediaLibraryService() {
     private fun animatePlayerVolume(from: Float, to: Float, durationMs: Int) {
         fadeJob?.cancel()
         fadeJob = serviceScope.launch {
-            val steps = 12
-            val stepDelay = (durationMs / steps).coerceAtLeast(16).toLong()
+            val steps = (durationMs / 25).coerceIn(4, 16)
+            val stepDelay = (durationMs.toLong() / steps.toLong()).coerceAtLeast(16L)
             for (i in 0..steps) {
+                if (!isActive || crossfadeMachine.isActive) break
                 val p = i.toFloat() / steps.toFloat()
                 val v = from + (to - from) * p
                 player.volume = (v * baseUserVolume * sleepVolumeScale).coerceIn(0f, 1f)
@@ -398,6 +647,37 @@ class PlaybackService : MediaLibraryService() {
         BaseMeowMelodyWidgetProvider.broadcastUpdate(this)
     }
 
+    private suspend fun buildMediaItemsForQueue(queueId: String): MediaSession.MediaItemsWithStartPosition? {
+        val container = (application as MeowMelodyApp).container
+        val saved = queueRepository.getQueueById(queueId) ?: return null
+        if (saved.trackIds.isEmpty()) return null
+        val allTracks = container.database.trackDao().getAllTracks().associateBy { it.id }
+        val items = saved.trackIds.mapNotNull { id ->
+            val entity = allTracks[id] ?: return@mapNotNull null
+            MediaItem.Builder()
+                .setMediaId(entity.id.toString())
+                .setUri(Uri.parse(entity.contentUri))
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(entity.title)
+                        .setArtist(entity.artist)
+                        .setAlbumTitle(entity.album)
+                        .setAlbumArtist(entity.albumArtist.ifBlank { entity.artist })
+                        .setArtworkUri(entity.artworkUri?.let { Uri.parse(it) })
+                        .setIsPlayable(true)
+                        .build()
+                )
+                .build()
+        }
+        if (items.isEmpty()) return null
+        val safeIdx = saved.currentIndex.coerceIn(0, items.lastIndex)
+        return MediaSession.MediaItemsWithStartPosition(
+            items,
+            safeIdx,
+            saved.currentPositionMs.coerceAtLeast(0L)
+        )
+    }
+
     private inner class SessionCallback : MediaLibrarySession.Callback {
 
         override fun onConnect(
@@ -409,10 +689,41 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY))
                 .add(SessionCommand(CMD_FADE_PAUSE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_AUDIO_BALANCE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_RESTORE_QUEUE, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
                 .build()
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            serviceScope.launch {
+                val restored = runCatching {
+                    val saved = queueRepository.getActiveSnapshot()
+                    if (saved != null) {
+                        player.shuffleModeEnabled = saved.isShuffled
+                        player.repeatMode = when (saved.repeatMode) {
+                            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                        }
+                        buildMediaItemsForQueue(saved.id)
+                    } else null
+                }.getOrNull()
+
+                if (restored != null) {
+                    future.set(restored)
+                } else {
+                    future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), C.INDEX_UNSET, C.TIME_UNSET))
+                }
+            }
+            return future
         }
 
         override fun onCustomCommand(
@@ -425,10 +736,7 @@ class PlaybackService : MediaLibraryService() {
                 CMD_SET_SLEEP_TIMER -> {
                     val modeName = args.getString(EXTRA_TIMER_MODE, SleepTimerMode.DURATION.name)
                     when (runCatching { SleepTimerMode.valueOf(modeName) }.getOrDefault(SleepTimerMode.DURATION)) {
-                        SleepTimerMode.DURATION -> {
-                            val ms = args.getLong(EXTRA_TIMER_DURATION_MS, 0L)
-                            sleepTimerManager.startDuration(ms)
-                        }
+                        SleepTimerMode.DURATION -> sleepTimerManager.startDuration(args.getLong(EXTRA_TIMER_DURATION_MS, 0L))
                         SleepTimerMode.END_OF_TRACK -> sleepTimerManager.startEndOfTrack()
                         SleepTimerMode.TRACK_COUNT -> sleepTimerManager.startTrackCount(args.getInt(EXTRA_TIMER_TRACK_COUNT, 1))
                         SleepTimerMode.OFF -> sleepTimerManager.cancel()
@@ -440,6 +748,30 @@ class PlaybackService : MediaLibraryService() {
                     val active = args.getBoolean(EXTRA_VISUALIZER_ACTIVE, false)
                     applyAudioOffloadPreference(visualizerNeedsPcm = active)
                     visualizerEngine.setPlaying(player.isPlaying)
+                }
+                CMD_SET_AUDIO_BALANCE -> {
+                    val bal = args.getFloat(EXTRA_STEREO_BALANCE, currentPrefs.stereoBalance)
+                    val mono = args.getBoolean(EXTRA_MONO_AUDIO, currentPrefs.monoAudio)
+                    mainBalanceProcessor.updateSettings(bal, mono)
+                    crossfadeBalanceProcessor.updateSettings(bal, mono)
+                }
+                CMD_RESTORE_QUEUE -> {
+                    val qid = args.getString(EXTRA_QUEUE_ID, QueueRepository.ACTIVE_QUEUE_ID)
+                    val autoPlay = args.getBoolean(EXTRA_AUTO_PLAY, false)
+                    serviceScope.launch {
+                        val saved = queueRepository.getQueueById(qid) ?: return@launch
+                        val payload = buildMediaItemsForQueue(qid) ?: return@launch
+                        player.setMediaItems(payload.mediaItems, payload.startIndex, payload.startPositionMs)
+                        player.shuffleModeEnabled = saved.isShuffled
+                        player.repeatMode = when (saved.repeatMode) {
+                            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                        }
+                        player.prepare()
+                        if (autoPlay) player.play() else player.pause()
+                        updateWidgetsFromPlayer()
+                    }
                 }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -514,8 +846,10 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(becomingNoisyReceiver) }
-        crossfadeJob?.cancel()
+        cancelActiveCrossfade("service_destroy")
         fadeJob?.cancel()
+        stopPlayCountTicker()
+        snapshotSaveJob?.cancel()
         sleepTimerManager.cancel()
         visualizerEngine.stop()
         crossfadeDeckPlayer?.release()
@@ -533,6 +867,8 @@ class PlaybackService : MediaLibraryService() {
         const val NODE_FAVORITES = "meow_favorites"
         const val NODE_RECENT = "meow_recent"
 
+        const val MAX_CONSECUTIVE_ERRORS = 3
+
         const val ACTION_WIDGET_PLAY_PAUSE = "com.meowmelody.music.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.meowmelody.music.WIDGET_NEXT"
         const val ACTION_WIDGET_PREV = "com.meowmelody.music.WIDGET_PREV"
@@ -541,19 +877,29 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_CANCEL_SLEEP_TIMER = "com.meowmelody.music.CMD_CANCEL_SLEEP_TIMER"
         const val CMD_FADE_PAUSE = "com.meowmelody.music.CMD_FADE_PAUSE"
         const val CMD_SET_VISUALIZER_ACTIVE = "com.meowmelody.music.CMD_SET_VISUALIZER_ACTIVE"
+        const val CMD_SET_AUDIO_BALANCE = "com.meowmelody.music.CMD_SET_AUDIO_BALANCE"
+        const val CMD_RESTORE_QUEUE = "com.meowmelody.music.CMD_RESTORE_QUEUE"
+
         const val EXTRA_TIMER_MODE = "timer_mode"
         const val EXTRA_TIMER_DURATION_MS = "timer_duration_ms"
         const val EXTRA_TIMER_TRACK_COUNT = "timer_track_count"
         const val EXTRA_VISUALIZER_ACTIVE = "visualizer_active"
+        const val EXTRA_STEREO_BALANCE = "stereo_balance"
+        const val EXTRA_MONO_AUDIO = "mono_audio"
+        const val EXTRA_QUEUE_ID = "queue_id"
+        const val EXTRA_AUTO_PLAY = "auto_play"
     }
 }
 
 object PlaybackServiceBridge {
     private val _sleepTimerState = MutableStateFlow(SleepTimerState())
-    val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState
+    val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState.asStateFlow()
 
     private val _audioSessionId = MutableStateFlow(0)
-    val audioSessionId: StateFlow<Int> = _audioSessionId
+    val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     fun updateSleepTimerState(state: SleepTimerState) {
         _sleepTimerState.value = state
@@ -561,5 +907,13 @@ object PlaybackServiceBridge {
 
     fun updateAudioSessionId(sessionId: Int) {
         _audioSessionId.value = sessionId
+    }
+
+    fun postError(message: String) {
+        _errorMessage.value = message
+    }
+
+    fun clearError() {
+        _errorMessage.value = null
     }
 }

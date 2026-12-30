@@ -84,6 +84,7 @@ import com.meowmelody.music.domain.LibraryLogic
 import com.meowmelody.music.domain.PlaybackMetadataState
 import com.meowmelody.music.domain.PlaybackProgressState
 import com.meowmelody.music.domain.PlayerLayoutStyle
+import com.meowmelody.music.domain.PlayerThemeStyle
 import com.meowmelody.music.domain.RepeatMode
 import com.meowmelody.music.domain.SleepTimerMode
 import com.meowmelody.music.domain.Track
@@ -93,6 +94,7 @@ import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.CustomSeekBar
 import com.meowmelody.music.ui.components.RatingStars
 import com.meowmelody.music.ui.components.VisualizerCanvas
+import com.meowmelody.music.ui.theme.KawaiiPlayerTheme
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -163,15 +165,48 @@ fun NowPlayingScreen(
         }
     }
 
-    val isGlass = playerCfg.layoutStyle == PlayerLayoutStyle.GLASS
-    val isMinimal = playerCfg.layoutStyle == PlayerLayoutStyle.MINIMAL
-    val isCompact = playerCfg.layoutStyle == PlayerLayoutStyle.COMPACT
-    val isEditorial = playerCfg.layoutStyle == PlayerLayoutStyle.EDITORIAL_BLUR
-    val isStudio = playerCfg.layoutStyle == PlayerLayoutStyle.STUDIO
-    val isGradient = playerCfg.layoutStyle == PlayerLayoutStyle.GRADIENT || playerCfg.layoutStyle == PlayerLayoutStyle.DYNAMIC_ARTWORK
-    val isClassic = playerCfg.layoutStyle == PlayerLayoutStyle.CLASSIC
+    if (playerCfg.themeStyle == PlayerThemeStyle.KAWAII_ANIME) {
+        KawaiiPlayerTheme {
+            KawaiiNowPlayingContent(
+                track = track,
+                metadataState = metadataState,
+                progressFlow = progressFlow,
+                lyrics = lyrics,
+                playerCfg = playerCfg,
+                visualizerEngine = visualizerEngine,
+                performanceProfile = performanceProfile,
+                globalReducedMotion = custom.animationSettings.reducedMotion,
+                showLyrics = showLyrics,
+                onToggleLyrics = { showLyrics = !showLyrics },
+                onEditLyrics = { showLyricsEditor = true },
+                onImportLyrics = onImportLyrics,
+                onAdjustLyricsOffset = onAdjustLyricsOffset,
+                onShowSleepDialog = { showSleepDialog = true },
+                onCollapse = onCollapse,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onPrevious = onPrevious,
+                onSeek = onSeek,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                onToggleFavorite = onToggleFavorite,
+                onRateTrack = onRateTrack,
+                onOpenQueue = onOpenQueue,
+                onOpenEqualizer = onOpenEqualizer,
+                onEditMetadata = onEditMetadata,
+                onAddBookmark = onAddBookmark
+            )
+        }
+    } else {
+        val isGlass = playerCfg.layoutStyle == PlayerLayoutStyle.GLASS
+        val isMinimal = playerCfg.layoutStyle == PlayerLayoutStyle.MINIMAL
+        val isCompact = playerCfg.layoutStyle == PlayerLayoutStyle.COMPACT
+        val isEditorial = playerCfg.layoutStyle == PlayerLayoutStyle.EDITORIAL_BLUR
+        val isStudio = playerCfg.layoutStyle == PlayerLayoutStyle.STUDIO
+        val isGradient = playerCfg.layoutStyle == PlayerLayoutStyle.GRADIENT || playerCfg.layoutStyle == PlayerLayoutStyle.DYNAMIC_ARTWORK
+        val isClassic = playerCfg.layoutStyle == PlayerLayoutStyle.CLASSIC
 
-    Box(
+        Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -512,6 +547,7 @@ fun NowPlayingScreen(
             }
         }
     }
+    }
 
     if (showLyricsEditor) {
         var draft by remember(track.id, lyrics?.rawText) { mutableStateOf(lyrics?.rawText.orEmpty()) }
@@ -623,7 +659,7 @@ private fun NowPlayingSeekSection(
 }
 
 @Composable
-private fun LyricsPanel(
+internal fun LyricsPanel(
     lyrics: TrackLyrics?,
     progressFlow: StateFlow<PlaybackProgressState>,
     onSeek: (Long) -> Unit,

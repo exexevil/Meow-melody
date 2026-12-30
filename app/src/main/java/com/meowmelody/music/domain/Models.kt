@@ -24,7 +24,7 @@ data class Track(
     val dateAddedSec: Long = 0L,
     val dateModifiedSec: Long = 0L,
     val artworkUri: String? = null,
-    val replayGainDb: Float? = null,
+    val volumeName: String = "external_primary",
     val isFavorite: Boolean = false,
     val isHidden: Boolean = false,
     val rating: Int = 0,
@@ -144,6 +144,7 @@ data class NamedQueue(
     val currentIndex: Int = 0,
     val currentPositionMs: Long = 0L,
     val isShuffled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
     val sourceLabel: String = "Library"
 )
 

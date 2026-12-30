@@ -53,4 +53,21 @@ class QueueLogicTest {
         assertEquals(0, QueueLogic.nextIndex(2, 3, RepeatMode.ALL))
         assertEquals(2, QueueLogic.nextIndex(2, 3, RepeatMode.ONE))
     }
+
+    @Test
+    fun namedQueueSnapshotCarriesRepeatModeAndPosition() {
+        val q = NamedQueue(
+            id = "saved_1",
+            name = "Evening Chill",
+            trackIds = listOf(10L, 20L, 30L),
+            currentIndex = 1,
+            currentPositionMs = 45_000L,
+            isShuffled = true,
+            repeatMode = RepeatMode.ALL,
+            sourceLabel = "Saved Snapshot"
+        )
+        assertEquals(RepeatMode.ALL, q.repeatMode)
+        assertEquals(45_000L, q.currentPositionMs)
+        assertEquals(1, q.currentIndex)
+    }
 }

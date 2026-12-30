@@ -65,6 +65,7 @@ import com.meowmelody.music.domain.FullCustomizationState
 import com.meowmelody.music.domain.GlobalBackgroundStyle
 import com.meowmelody.music.domain.PerformanceMode
 import com.meowmelody.music.domain.PlayerLayoutStyle
+import com.meowmelody.music.domain.PlayerThemeStyle
 import com.meowmelody.music.domain.SeekBarStyle
 import com.meowmelody.music.domain.ThemeMode
 import com.meowmelody.music.domain.VisualizerStyle
@@ -107,7 +108,10 @@ fun SettingsScreen(
     onRemoveExcludedFolder: (String) -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
-    onClearArtworkCache: () -> Unit
+    onClearArtworkCache: () -> Unit,
+    lyricsFolderLabel: String = "Not selected",
+    onPickLyricsFolder: () -> Unit = {},
+    onClearLyricsFolder: () -> Unit = {}
 ) {
     val accent = LocalMeowAccent.current
     var showSavePresetDialog by remember { mutableStateOf(false) }
@@ -345,11 +349,37 @@ fun SettingsScreen(
             }
 
             // 3. Player & Visualizer
-            if (shouldShow(SettingsCategory.PLAYER, "spectrum bars waveform circular frequency sensitivity height")) {
+            if (shouldShow(SettingsCategory.PLAYER, "spectrum bars waveform circular frequency sensitivity height kawaii anime theme cat mascot pastel")) {
                 item(key = "cat_player") {
                     val vis = customization.playerSettings.visualizer
                     SettingsCard("3. Player & Visualizer") {
-                        Text("Now Playing Layout (10 Designs)", style = MaterialTheme.typography.labelMedium)
+                        Text("Now Playing Player Theme (Isolated to Player Only)", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(PlayerThemeStyle.entries) { themeStyle ->
+                                FilterChip(
+                                    selected = customization.playerSettings.themeStyle == themeStyle,
+                                    onClick = {
+                                        onUpdateCustomization {
+                                            it.copy(playerSettings = it.playerSettings.copy(themeStyle = themeStyle))
+                                        }
+                                    },
+                                    label = { Text(themeStyle.displayName) }
+                                )
+                            }
+                        }
+                        if (customization.playerSettings.themeStyle == PlayerThemeStyle.KAWAII_ANIME) {
+                            SettingsToggle("Kawaii Reduced Motion", customization.playerSettings.kawaiiReducedMotion) { v ->
+                                onUpdateCustomization {
+                                    it.copy(playerSettings = it.playerSettings.copy(kawaiiReducedMotion = v))
+                                }
+                            }
+                            Text(
+                                "Pastel Kawaii Anime theme applies exclusively inside the full-screen Now Playing screen.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent
+                            )
+                        }
+                        Text("Standard Now Playing Layout (10 Designs)", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(PlayerLayoutStyle.entries) { style ->
                                 FilterChip(
@@ -499,7 +529,7 @@ fun SettingsScreen(
             }
 
             // 5. Playback & Audio
-            if (shouldShow(SettingsCategory.PLAYBACK, "equalizer crossfade gapless fade headphone speed pitch replaygain")) {
+            if (shouldShow(SettingsCategory.PLAYBACK, "equalizer crossfade gapless fade headphone speed pitch mono balance queue resume")) {
                 item(key = "cat_playback") {
                     SettingsCard("5. Playback & Audio") {
                         Row(
@@ -522,6 +552,9 @@ fun SettingsScreen(
                         SettingsToggle("Gapless Playback", customization.playbackPrefs.gaplessPlayback) { v ->
                             onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(gaplessPlayback = v)) }
                         }
+                        SettingsToggle("Resume Previous Queue On Launch", customization.playbackPrefs.resumePreviousQueueOnLaunch) { v ->
+                            onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(resumePreviousQueueOnLaunch = v)) }
+                        }
                         SettingsSlider(
                             "Crossfade Duration (${String.format("%.1f", customization.playbackPrefs.crossfadeDurationMs / 1000f)}s)",
                             customization.playbackPrefs.crossfadeDurationMs.toFloat(),
@@ -537,6 +570,13 @@ fun SettingsScreen(
                             onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(fadeInOnPlayMs = v.toInt())) }
                         }
                         SettingsSlider(
+                            "Fade-In On Resume (${customization.playbackPrefs.fadeInOnResumeMs} ms)",
+                            customization.playbackPrefs.fadeInOnResumeMs.toFloat(),
+                            0f..1500f
+                        ) { v ->
+                            onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(fadeInOnResumeMs = v.toInt())) }
+                        }
+                        SettingsSlider(
                             "Fade-Out On Pause (${customization.playbackPrefs.fadeOutOnPauseMs} ms)",
                             customization.playbackPrefs.fadeOutOnPauseMs.toFloat(),
                             0f..1500f
@@ -545,6 +585,24 @@ fun SettingsScreen(
                         }
                         SettingsToggle("Pause On Headphone Disconnect", customization.playbackPrefs.pauseOnHeadphoneDisconnect) { v ->
                             onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(pauseOnHeadphoneDisconnect = v)) }
+                        }
+                        SettingsToggle("Mono Audio (L+R Mix)", customization.playbackPrefs.monoAudio) { v ->
+                            onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(monoAudio = v)) }
+                        }
+                        val balPct = (customization.playbackPrefs.stereoBalance * 100).toInt()
+                        val balLabel = when {
+                            balPct < -2 -> "L ${-balPct}%"
+                            balPct > 2 -> "R $balPct%"
+                            else -> "Center"
+                        }
+                        SettingsSlider(
+                            "Stereo Balance ($balLabel)",
+                            customization.playbackPrefs.stereoBalance,
+                            -1f..1f
+                        ) { v ->
+                            onUpdateCustomization {
+                                it.copy(playbackPrefs = it.playbackPrefs.copy(stereoBalance = if (v > -0.04f && v < 0.04f) 0f else v))
+                            }
                         }
                         SettingsSlider(
                             "Playback Speed (${String.format("%.2f", customization.playbackPrefs.playbackSpeed)}x)",
@@ -636,6 +694,17 @@ fun SettingsScreen(
                                     Text(path, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                     TextButton(onClick = { onRemoveExcludedFolder(path) }) { Text("Restore") }
                                 }
+                            }
+                        }
+                        Text(
+                            "Lyrics Folder (SAF Scoped Storage): $lyricsFolderLabel",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = onPickLyricsFolder, modifier = Modifier.weight(1f)) { Text("Pick Lyrics Folder") }
+                            if (lyricsFolderLabel != "Not selected") {
+                                TextButton(onClick = onClearLyricsFolder) { Text("Clear") }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

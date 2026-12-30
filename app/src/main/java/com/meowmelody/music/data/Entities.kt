@@ -11,7 +11,8 @@ import com.meowmelody.music.domain.Track
         Index("albumId"),
         Index("dateAddedSec"),
         Index("folderPath"),
-        Index("artist")
+        Index("artist"),
+        Index("volumeName")
     ]
 )
 data class TrackEntity(
@@ -35,7 +36,7 @@ data class TrackEntity(
     val dateAddedSec: Long,
     val dateModifiedSec: Long,
     val artworkUri: String?,
-    val replayGainDb: Float?
+    val volumeName: String = "external_primary"
 )
 
 @Entity(tableName = "track_metadata_override")
@@ -84,6 +85,7 @@ data class SavedQueueEntity(
     val currentIndex: Int,
     val currentPositionMs: Long,
     val isShuffled: Boolean,
+    val repeatMode: String = "OFF",
     val sourceLabel: String
 )
 
@@ -151,7 +153,7 @@ fun TrackEntity.toDomain(meta: TrackUserMetaEntity?): Track {
         dateAddedSec = dateAddedSec,
         dateModifiedSec = dateModifiedSec,
         artworkUri = artworkUri,
-        replayGainDb = replayGainDb,
+        volumeName = volumeName,
         isFavorite = meta?.isFavorite ?: false,
         isHidden = meta?.isHidden ?: false,
         rating = meta?.rating ?: 0,

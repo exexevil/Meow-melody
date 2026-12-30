@@ -146,7 +146,7 @@ fun EqualizerScreen(
                         EffectSlider("Virtualizer", activeProfile.virtualizerStrength.toFloat(), 0f..1000f, activeProfile.enabled) { v ->
                             onUpdateActiveProfile(activeProfile.copy(virtualizerStrength = v.toInt()))
                         }
-                        EffectSlider("Loudness Enhancer (mB)", activeProfile.loudnessGainMb.toFloat(), 0f..1200f, activeProfile.enabled) { v ->
+                        EffectSlider("Manual Loudness Boost (mB)", activeProfile.loudnessGainMb.toFloat(), 0f..1200f, activeProfile.enabled) { v ->
                             onUpdateActiveProfile(activeProfile.copy(loudnessGainMb = v.toInt()))
                         }
                         EffectSlider("Reverb Preset", activeProfile.reverbPreset.toFloat(), 0f..6f, activeProfile.enabled) { v ->
@@ -159,7 +159,7 @@ fun EqualizerScreen(
             item {
                 Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Speed, ReplayGain & Balance", style = MaterialTheme.typography.titleMedium)
+                        Text("Speed, Balance & Mono", style = MaterialTheme.typography.titleMedium)
 
                         EffectSlider("Playback Speed (${String.format("%.2f", playbackPrefs.playbackSpeed)}x)", playbackPrefs.playbackSpeed, 0.5f..2.0f, true) { v ->
                             onUpdatePlaybackPrefs(playbackPrefs.copy(playbackSpeed = v))
@@ -169,11 +169,17 @@ fun EqualizerScreen(
                             Switch(checked = playbackPrefs.preservePitch, onCheckedChange = { onUpdatePlaybackPrefs(playbackPrefs.copy(preservePitch = it)) })
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("ReplayGain Normalization")
-                            Switch(checked = playbackPrefs.replayGainEnabled, onCheckedChange = { onUpdatePlaybackPrefs(playbackPrefs.copy(replayGainEnabled = it)) })
+                            Text("Mono Audio (L+R Mix)")
+                            Switch(checked = playbackPrefs.monoAudio, onCheckedChange = { onUpdatePlaybackPrefs(playbackPrefs.copy(monoAudio = it)) })
                         }
-                        EffectSlider("ReplayGain Preamp (${String.format("%.1f", playbackPrefs.replayGainPreampDb)} dB)", playbackPrefs.replayGainPreampDb, -6f..6f, playbackPrefs.replayGainEnabled) { v ->
-                            onUpdatePlaybackPrefs(playbackPrefs.copy(replayGainPreampDb = v))
+                        val balPct = (playbackPrefs.stereoBalance * 100).toInt()
+                        val balLabel = when {
+                            balPct < -2 -> "Left ${-balPct}%"
+                            balPct > 2 -> "Right $balPct%"
+                            else -> "Center"
+                        }
+                        EffectSlider("Stereo Balance ($balLabel)", playbackPrefs.stereoBalance, -1f..1f, true) { v ->
+                            onUpdatePlaybackPrefs(playbackPrefs.copy(stereoBalance = if (v > -0.04f && v < 0.04f) 0f else v))
                         }
                     }
                 }
