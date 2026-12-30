@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
@@ -56,14 +55,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.meowmelody.music.core.Formatters
 import com.meowmelody.music.customization.LocalMeowAccent
@@ -72,22 +74,42 @@ import com.meowmelody.music.domain.Album
 import com.meowmelody.music.domain.Playlist
 import com.meowmelody.music.domain.SeekBarStyle
 import com.meowmelody.music.domain.Track
+import com.meowmelody.music.domain.VisualizerFrame
 import com.meowmelody.music.domain.VisualizerStyle
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/**
+ * Fast, subcomposition-free artwork loader backed by Coil's global low-RAM-aware ImageLoader.
+ * Uses stable memory/disk cache keys and exact target pixel sizes for smooth scrolling.
+ */
 @Composable
 fun ArtworkImage(
     artworkUri: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
-    sizePx: Int = 512
+    sizePx: Int = 256,
+    crossfade: Boolean = false
 ) {
     val context = LocalContext.current
     val accent = LocalMeowAccent.current
     val shape = RoundedCornerShape(cornerRadius)
+    val fallbackPainter = rememberVectorPainter(Icons.Rounded.MusicNote)
+
+    val model = remember(context, artworkUri, sizePx, crossfade) {
+        if (artworkUri.isNullOrBlank()) null
+        else ImageRequest.Builder(context)
+            .data(artworkUri)
+            .memoryCacheKey("${artworkUri}_${sizePx}")
+            .diskCacheKey("${artworkUri}_${sizePx}")
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .size(sizePx)
+            .crossfade(crossfade)
+            .build()
+    }
 
     Box(
         modifier = modifier
@@ -102,29 +124,21 @@ fun ArtworkImage(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (!artworkUri.isNullOrBlank()) {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(artworkUri)
-                    .size(sizePx)
-                    .crossfade(true)
-                    .build(),
+        if (model != null) {
+            AsyncImage(
+                model = model,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    Icon(Icons.Rounded.Album, contentDescription = null, tint = accent.copy(alpha = 0.45f))
-                },
-                error = {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = accent.copy(alpha = 0.7f))
-                }
+                placeholder = fallbackPainter,
+                error = fallbackPainter,
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             Icon(
                 imageVector = Icons.Rounded.MusicNote,
                 contentDescription = contentDescription,
-                tint = accent.copy(alpha = 0.8f),
-                modifier = Modifier.size(26.dp)
+                tint = accent.copy(alpha = 0.78f),
+                modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -170,7 +184,7 @@ fun SongRow(
                 artworkUri = track.artworkUri,
                 contentDescription = track.title,
                 cornerRadius = 12.dp,
-                sizePx = 192,
+                sizePx = 144,
                 modifier = Modifier.size(layout.artworkSizeDp.coerceIn(38f, 64f).dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -255,7 +269,7 @@ fun AlbumCard(
                 artworkUri = album.artworkUri,
                 contentDescription = album.title,
                 cornerRadius = (radius - 4.dp).coerceAtLeast(8.dp),
-                sizePx = 384,
+                sizePx = 320,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
@@ -340,83 +354,144 @@ fun CustomSeekBar(
     }
 }
 
+/**
+ * Draw-phase-only real-time PCM visualizer canvas.
+ * Reads [frameProvider] exclusively inside [Canvas] so the surrounding Compose tree never recomposes.
+ * Reuses a pre-allocated [Path] instance to keep GC pressure zero at 30-45 FPS.
+ */
 @Composable
 fun VisualizerCanvas(
-    magnitudes: FloatArray,
-    waveform: FloatArray,
+    frameProvider: () -> VisualizerFrame,
     style: VisualizerStyle,
     color: Color,
-    sensitivity: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
+    val reusablePath = remember { Path() }
+    val fillPath = remember { Path() }
+
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
+
+        val frame = frameProvider()
+        val magnitudes = frame.magnitudes
+        val peaks = frame.peaks
+        val waveform = frame.waveform
 
         when (style) {
             VisualizerStyle.SPECTRUM_BARS -> {
                 val count = magnitudes.size.coerceAtLeast(8)
                 val gap = 4.dp.toPx()
                 val barW = ((w - gap * (count - 1)) / count).coerceAtLeast(2f)
+                val peakH = 2.5.dp.toPx()
                 for (i in 0 until count) {
-                    val v = (magnitudes[i] * sensitivity).coerceIn(0.05f, 1f)
+                    val v = magnitudes[i].coerceIn(0.03f, 1f)
+                    val p = if (i < peaks.size) peaks[i].coerceIn(v, 1f) else v
                     val barH = v * h
                     drawRoundRect(
-                        color = color.copy(alpha = (0.45f + v * 0.55f).coerceIn(0.3f, 1f)),
+                        color = color.copy(alpha = (0.42f + v * 0.58f).coerceIn(0.3f, 1f)),
                         topLeft = Offset(i * (barW + gap), h - barH),
                         size = Size(barW, barH),
                         cornerRadius = CornerRadius(barW / 2f, barW / 2f)
                     )
+                    if (p > 0.08f) {
+                        val peakY = (h - p * h).coerceIn(0f, h - peakH)
+                        drawRoundRect(
+                            color = color.copy(alpha = 0.92f),
+                            topLeft = Offset(i * (barW + gap), peakY),
+                            size = Size(barW, peakH),
+                            cornerRadius = CornerRadius(peakH / 2f, peakH / 2f)
+                        )
+                    }
                 }
             }
             VisualizerStyle.WAVEFORM -> {
-                val path = Path()
+                reusablePath.reset()
                 val count = waveform.size.coerceAtLeast(2)
                 val stepX = w / (count - 1).toFloat()
                 val midY = h / 2f
+                // Subtle baseline guide
+                drawLine(
+                    color = color.copy(alpha = 0.16f),
+                    start = Offset(0f, midY),
+                    end = Offset(w, midY),
+                    strokeWidth = 1.dp.toPx()
+                )
                 for (i in 0 until count) {
-                    val y = midY + (waveform[i] * sensitivity).coerceIn(-1f, 1f) * (h * 0.45f)
-                    if (i == 0) path.moveTo(0f, y) else path.lineTo(i * stepX, y)
+                    val y = midY + waveform[i].coerceIn(-1f, 1f) * (h * 0.44f)
+                    if (i == 0) reusablePath.moveTo(0f, y) else reusablePath.lineTo(i * stepX, y)
                 }
-                drawPath(path = path, color = color, style = Stroke(width = 3.dp.toPx()))
+                drawPath(
+                    path = reusablePath,
+                    color = color,
+                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
             }
             VisualizerStyle.FREQUENCY_LINE -> {
-                val path = Path()
+                reusablePath.reset()
+                fillPath.reset()
                 val count = magnitudes.size.coerceAtLeast(2)
                 val stepX = w / (count - 1).toFloat()
+                fillPath.moveTo(0f, h)
                 for (i in 0 until count) {
-                    val v = (magnitudes[i] * sensitivity).coerceIn(0.04f, 1f)
-                    val y = h - (v * h * 0.9f)
-                    if (i == 0) path.moveTo(0f, y) else path.lineTo(i * stepX, y)
+                    val v = magnitudes[i].coerceIn(0.02f, 1f)
+                    val x = i * stepX
+                    val y = h - (v * h * 0.92f)
+                    if (i == 0) reusablePath.moveTo(x, y) else reusablePath.lineTo(x, y)
+                    fillPath.lineTo(x, y)
                 }
-                drawPath(path = path, color = color, style = Stroke(width = 2.6.dp.toPx()))
+                fillPath.lineTo(w, h)
+                fillPath.close()
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(listOf(color.copy(alpha = 0.28f), color.copy(alpha = 0.02f)))
+                )
+                drawPath(
+                    path = reusablePath,
+                    color = color,
+                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
             }
             VisualizerStyle.CIRCULAR_SPECTRUM -> {
                 val center = Offset(w / 2f, h / 2f)
-                val baseRadius = (minOf(w, h) * 0.3f)
-                val maxExtend = (minOf(w, h) * 0.19f)
+                val baseRadius = minOf(w, h) * 0.28f
+                val maxExtend = minOf(w, h) * 0.21f
                 val count = magnitudes.size.coerceAtLeast(12)
+                drawCircle(
+                    color = color.copy(alpha = 0.20f),
+                    radius = baseRadius,
+                    center = center,
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
                 for (i in 0 until count) {
-                    val angle = (2.0 * PI * i) / count.toDouble()
-                    val v = (magnitudes[i] * sensitivity).coerceIn(0.08f, 1f)
-                    val x1 = center.x + (cos(angle) * baseRadius).toFloat()
-                    val y1 = center.y + (sin(angle) * baseRadius).toFloat()
-                    val x2 = center.x + (cos(angle) * (baseRadius + v * maxExtend)).toFloat()
-                    val y2 = center.y + (sin(angle) * (baseRadius + v * maxExtend)).toFloat()
+                    val angle = (2.0 * PI * i) / count.toDouble() - (PI / 2.0)
+                    val v = magnitudes[i].coerceIn(0.04f, 1f)
+                    val cosA = cos(angle).toFloat()
+                    val sinA = sin(angle).toFloat()
+                    val x1 = center.x + cosA * baseRadius
+                    val y1 = center.y + sinA * baseRadius
+                    val x2 = center.x + cosA * (baseRadius + v * maxExtend)
+                    val y2 = center.y + sinA * (baseRadius + v * maxExtend)
                     drawLine(
-                        color = color.copy(alpha = 0.5f + v * 0.5f),
+                        color = color.copy(alpha = 0.45f + v * 0.55f),
                         start = Offset(x1, y1),
                         end = Offset(x2, y2),
-                        strokeWidth = 3.dp.toPx()
+                        strokeWidth = 2.6.dp.toPx(),
+                        cap = StrokeCap.Round
                     )
                 }
             }
             VisualizerStyle.MINIMAL_PULSE -> {
-                val avg = magnitudes.average().toFloat().let { (it * sensitivity).coerceIn(0.08f, 1f) }
-                val r = (minOf(w, h) * 0.2f) + (minOf(w, h) * 0.28f * avg)
-                drawCircle(color = color.copy(alpha = 0.18f), radius = r * 1.3f, center = Offset(w / 2f, h / 2f))
-                drawCircle(color = color.copy(alpha = 0.55f), radius = r, center = Offset(w / 2f, h / 2f))
+                val energy = frame.rms.coerceIn(0f, 1f)
+                val peakBoost = if (magnitudes.isNotEmpty()) magnitudes.first().coerceIn(0f, 1f) else 0f
+                val combined = (energy * 0.7f + peakBoost * 0.3f).coerceIn(0.06f, 1f)
+                val base = minOf(w, h) * 0.16f
+                val r = base + (minOf(w, h) * 0.30f * combined)
+                val center = Offset(w / 2f, h / 2f)
+                drawCircle(color = color.copy(alpha = 0.14f), radius = r * 1.45f, center = center)
+                drawCircle(color = color.copy(alpha = 0.28f), radius = r * 1.15f, center = center)
+                drawCircle(color = color.copy(alpha = 0.72f), radius = r * 0.85f, center = center)
             }
         }
     }
@@ -523,7 +598,7 @@ fun AddToPlaylistDialog(
                     )
                 } else {
                     LazyColumn(modifier = Modifier.height(180.dp)) {
-                        items(playlists, key = { it.id }) { pl ->
+                        items(playlists, key = { it.id }, contentType = { "playlist_picker" }) { pl ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -574,13 +649,13 @@ fun MetadataEditDialog(
                 modifier = Modifier.height(340.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item { OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(value = genre, onValueChange = { genre = it }, label = { Text("Genre") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(value = yearText, onValueChange = { yearText = it }, label = { Text("Year") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(value = tags, onValueChange = { tags = it }, label = { Text("Personal Tags (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                item { OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth()) }
+                item(contentType = "field") { OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item(contentType = "field") { OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item(contentType = "field") { OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item(contentType = "field") { OutlinedTextField(value = genre, onValueChange = { genre = it }, label = { Text("Genre") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item(contentType = "field") { OutlinedTextField(value = yearText, onValueChange = { yearText = it }, label = { Text("Year") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item(contentType = "field") { OutlinedTextField(value = tags, onValueChange = { tags = it }, label = { Text("Personal Tags (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item(contentType = "field") { OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth()) }
             }
         },
         confirmButton = {

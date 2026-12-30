@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -63,6 +64,7 @@ import com.meowmelody.music.ui.components.SongRow
 @Composable
 fun PlaylistsScreen(
     tracks: List<Track>,
+    trackMap: Map<Long, Track>,
     playlists: List<Playlist>,
     currentTrackId: Long?,
     onCreatePlaylist: (String) -> Unit,
@@ -78,7 +80,6 @@ fun PlaylistsScreen(
     val accent = LocalMeowAccent.current
     var showCreate by remember { mutableStateOf(false) }
     var selectedPlaylist by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
-    val trackMap = remember(tracks) { tracks.associateBy { it.id } }
 
     val activeDetail = selectedPlaylist
     if (activeDetail != null) {
@@ -156,7 +157,7 @@ fun PlaylistsScreen(
                     )
                 }
             } else {
-                items(playlists, key = { it.id }) { pl ->
+                items(playlists, key = { it.id }, contentType = { "playlist_row" }) { pl ->
                     val plTracks = pl.trackIds.mapNotNull { trackMap[it] }
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -234,7 +235,7 @@ fun FavoritesScreen(
     onEditMetadata: (Track) -> Unit
 ) {
     val accent = LocalMeowAccent.current
-    val favs = remember(tracks) { tracks.filter { it.isFavorite } }
+    val favs = tracks
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
             modifier = Modifier
@@ -256,8 +257,7 @@ fun FavoritesScreen(
             EmptyStateView("No favorites yet", "Tap the heart on any song to save it here.")
         } else {
             LazyColumn(contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 180.dp)) {
-                items(favs, key = { it.id }) { track ->
-                    val idx = favs.indexOf(track)
+                itemsIndexed(favs, key = { _, track -> track.id }, contentType = { _, _ -> "song_row" }) { idx, track ->
                     SongRow(
                         track = track,
                         isCurrent = track.id == currentTrackId,
@@ -307,7 +307,7 @@ fun MoreDirectoryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(allItems, key = { it.id.name }) { item ->
+            items(allItems, key = { it.id.name }, contentType = { "dest_tile" }) { item ->
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,

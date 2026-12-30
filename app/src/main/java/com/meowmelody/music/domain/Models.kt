@@ -147,12 +147,61 @@ data class NamedQueue(
     val sourceLabel: String = "Library"
 )
 
-data class PlaybackUiState(
+enum class VisualizerStatus(val displayLabel: String) {
+    IDLE("Idle"),
+    WAITING_FOR_AUDIO("Waiting for audio"),
+    ACTIVE("Live PCM"),
+    OFFLOADED("Audio Offload Active"),
+    PAUSED("Paused"),
+    ERROR("Unavailable")
+}
+
+data class VisualizerFrame(
+    val magnitudes: FloatArray = FloatArray(DEFAULT_BAND_COUNT),
+    val peaks: FloatArray = FloatArray(DEFAULT_BAND_COUNT),
+    val waveform: FloatArray = FloatArray(DEFAULT_WAVEFORM_COUNT),
+    val rms: Float = 0f,
+    val status: VisualizerStatus = VisualizerStatus.IDLE,
+    val errorDetail: String? = null,
+    val frameTimestampMs: Long = 0L
+) {
+    companion object {
+        const val DEFAULT_BAND_COUNT = 32
+        const val DEFAULT_WAVEFORM_COUNT = 64
+        val EMPTY = VisualizerFrame()
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is VisualizerFrame) return false
+        return frameTimestampMs == other.frameTimestampMs &&
+            status == other.status &&
+            rms == other.rms &&
+            magnitudes.contentEquals(other.magnitudes) &&
+            peaks.contentEquals(other.peaks) &&
+            waveform.contentEquals(other.waveform)
+    }
+
+    override fun hashCode(): Int {
+        var result = magnitudes.contentHashCode()
+        result = 31 * result + peaks.contentHashCode()
+        result = 31 * result + waveform.contentHashCode()
+        result = 31 * result + rms.hashCode()
+        result = 31 * result + status.hashCode()
+        result = 31 * result + frameTimestampMs.hashCode()
+        return result
+    }
+}
+
+/**
+ * Low-frequency playback state: changes only on track/play/pause/queue/mode transitions.
+ * Kept strictly separated from [PlaybackProgressState] so 250ms position ticks never
+ * recompose library screens or root scaffolds.
+ */
+data class PlaybackMetadataState(
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val isShuffled: Boolean = false,
     val playbackSpeed: Float = 1.0f,
@@ -164,12 +213,21 @@ data class PlaybackUiState(
     val sleepTimerRemainingMs: Long = 0L,
     val sleepTimerMode: SleepTimerMode = SleepTimerMode.OFF,
     val sleepTimerTracksRemaining: Int = 0,
+    val visualizerStatus: VisualizerStatus = VisualizerStatus.IDLE,
     val errorMessage: String? = null
 ) {
     companion object {
         const val DEFAULT_QUEUE_ID = "default_queue"
     }
 }
+
+/**
+ * High-frequency playback progress state emitted only while playing and observed.
+ */
+data class PlaybackProgressState(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
+)
 
 @Serializable
 enum class SleepTimerMode {
@@ -232,9 +290,18 @@ data class SearchResults(
             genres.isEmpty() && folders.isEmpty() && playlists.isEmpty()
 }
 
+@Serializable
+data class SyncVolumeState(
+    val volumeName: String,
+    val mediaStoreVersion: String = "",
+    val lastGeneration: Long = 0L,
+    val lastSyncEpochMs: Long = 0L
+)
+
 data class LibraryScanState(
     val isScanning: Boolean = false,
     val scannedCount: Int = 0,
     val totalCount: Int = 0,
-    val statusMessage: String = ""
+    val statusMessage: String = "",
+    val lastSyncWasIncremental: Boolean = false
 )

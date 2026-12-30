@@ -57,6 +57,7 @@ import com.meowmelody.music.data.PreferencesRepository
 import com.meowmelody.music.domain.AppearancePreset
 import com.meowmelody.music.domain.FullCustomizationState
 import com.meowmelody.music.domain.MiniPlayerStyle
+import com.meowmelody.music.domain.PerformanceMode
 import com.meowmelody.music.domain.PlayerLayoutStyle
 import com.meowmelody.music.domain.SeekBarStyle
 import com.meowmelody.music.domain.ThemeMode
@@ -73,6 +74,8 @@ fun SettingsScreen(
     customPresets: List<AppearancePreset>,
     excludedFolders: List<String>,
     duplicateCount: Int,
+    performanceLabel: String,
+    visualizerStatusLabel: String,
     statusMessage: String?,
     onUpdateCustomization: ((FullCustomizationState) -> FullCustomizationState) -> Unit,
     onApplyPreset: (AppearancePreset) -> Unit,
@@ -259,6 +262,26 @@ fun SettingsScreen(
                     SettingsToggle("Enable Audio Visualizer", customization.playerSettings.visualizer.enabled) { v ->
                         onUpdateCustomization {
                             it.copy(playerSettings = it.playerSettings.copy(visualizer = it.playerSettings.visualizer.copy(enabled = v)))
+                        }
+                    }
+                    Text(
+                        "Visualizer Engine: Media3 PCM (No mic permission) • Status: $visualizerStatusLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent
+                    )
+                    SettingsToggle("Low-Power Visualizer (<= 24 FPS)", customization.playerSettings.visualizer.lowPowerMode) { v ->
+                        onUpdateCustomization {
+                            it.copy(playerSettings = it.playerSettings.copy(visualizer = it.playerSettings.visualizer.copy(lowPowerMode = v)))
+                        }
+                    }
+                    Text("Performance Mode ($performanceLabel)", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(PerformanceMode.entries) { mode ->
+                            FilterChip(
+                                selected = customization.performanceMode == mode,
+                                onClick = { onUpdateCustomization { it.copy(performanceMode = mode) } },
+                                label = { Text(mode.displayName) }
+                            )
                         }
                     }
                     SettingsToggle("Blurred Artwork Backdrop", customization.playerSettings.blurredArtworkBackground) { v ->

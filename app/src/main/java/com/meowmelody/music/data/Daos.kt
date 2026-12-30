@@ -15,6 +15,18 @@ interface TrackDao {
     @Query("SELECT * FROM tracks")
     suspend fun getAllTracks(): List<TrackEntity>
 
+    @Query("SELECT id FROM tracks")
+    suspend fun getAllTrackIds(): List<Long>
+
+    @Query("SELECT id, dateModifiedSec FROM tracks")
+    suspend fun getAllTrackTimestamps(): List<TrackTimestampRow>
+
+    @Query("SELECT COUNT(*) FROM tracks")
+    suspend fun getTrackCount(): Int
+
+    @Query("SELECT COUNT(*) FROM tracks")
+    fun observeTrackCount(): Flow<Int>
+
     @Query("SELECT * FROM track_metadata_override")
     fun observeAllUserMeta(): Flow<List<TrackUserMetaEntity>>
 
@@ -27,8 +39,8 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
-    @Query("DELETE FROM tracks WHERE id NOT IN (:activeIds)")
-    suspend fun deleteMissingTracks(activeIds: List<Long>)
+    @Query("DELETE FROM tracks WHERE id IN (:ids)")
+    suspend fun deleteTracksByIds(ids: List<Long>)
 
     @Query("DELETE FROM tracks")
     suspend fun clearAllTracks()
@@ -39,6 +51,11 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlayHistory(entry: PlayHistoryEntity)
 }
+
+data class TrackTimestampRow(
+    val id: Long,
+    val dateModifiedSec: Long
+)
 
 @Dao
 interface PlaylistDao {

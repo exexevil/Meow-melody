@@ -1,9 +1,10 @@
 package com.meowmelody.music.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -11,7 +12,12 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -22,6 +28,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.meowmelody.music.MainActivity
 import com.meowmelody.music.MeowMelodyApp
+import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.data.PlayHistoryEntity
 import com.meowmelody.music.data.TrackUserMetaEntity
 import com.meowmelody.music.domain.PlaybackPrefs
@@ -35,26 +42,28 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
  * Singleton background playback engine built on Jetpack Media3 MediaLibraryService + ExoPlayer.
- * Handles:
- * - Gapless playback
- * - Player-level fade-in / fade-out / resume fade
- * - Dual-player crossfade handoff when crossfadeDurationMs > 0
- * - Audio focus & becoming-noisy headphone disconnect handling
- * - Bluetooth / lock-screen / notification controls
- * - Android Auto MediaLibrary browse tree
- * - Sleep timer with gradual volume reduction
- * - AudioEffectsManager session attachment (EQ, BassBoost, Virtualizer, Loudness, Reverb)
+ *
+ * Key upgrades:
+ * - Injects Media3 [TeeAudioProcessor] into BOTH main ExoPlayer and crossfade deck via
+ *   [DefaultRenderersFactory.buildAudioSink] for zero-RECORD_AUDIO live PCM visualization.
+ * - Dynamically toggles [TrackSelectionParameters.AudioOffloadPreferences]: disables offload
+ *   only while the visualizer is actively consuming PCM, preserving battery when hidden.
+ * - Routes dominant crossfade deck energy smoothly to [AudioVisualizerEngine].
+ * - Preserves gapless playback, sleep timer, Bluetooth/headphone disconnect handling,
+ *   Android Auto browse tree, audio effects, and home-screen widget updates.
  */
 class PlaybackService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var player: ExoPlayer
+    private lateinit var visualizerEngine: AudioVisualizerEngine
     private var crossfadeDeckPlayer: ExoPlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private lateinit var sleepTimerManager: SleepTimerManager
@@ -65,9 +74,10 @@ class PlaybackService : MediaLibraryService() {
     private var sleepVolumeScale = 1f
     private var baseUserVolume = 1f
     private var isCrossfading = false
+    private var visualizerRequestedActive = false
 
     private val becomingNoisyReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+        override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
                 currentPrefs.pauseOnHeadphoneDisconnect &&
                 ::player.isInitialized &&
@@ -81,23 +91,27 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         val container = (application as MeowMelodyApp).container
+        visualizerEngine = container.visualizerEngine
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        player = ExoPlayer.Builder(this)
+        player = ExoPlayer.Builder(this, createVisualizerRenderersFactory(visualizerEngine.mainBufferSink))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
-        androidx.core.content.ContextCompat.registerReceiver(
+        // Default to battery-friendly audio offload preference until visualizer UI opens
+        applyAudioOffloadPreference(visualizerNeedsPcm = false)
+
+        ContextCompat.registerReceiver(
             this,
             becomingNoisyReceiver,
             android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
         sleepTimerManager = SleepTimerManager(
@@ -138,6 +152,7 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                visualizerEngine.setPlaying(isPlaying)
                 if (isPlaying && currentPrefs.fadeInOnPlayMs > 0 && !isCrossfading) {
                     animatePlayerVolume(from = 0.05f, to = 1f, durationMs = currentPrefs.fadeInOnPlayMs)
                 }
@@ -146,7 +161,6 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Skip corrupted/missing track cleanly instead of crashing playback queue
                 if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
                     player.prepare()
@@ -170,16 +184,23 @@ class PlaybackService : MediaLibraryService() {
         serviceScope.launch {
             container.preferences.customizationFlow.collect { state ->
                 currentPrefs = state.playbackPrefs
-                player.playbackParameters = PlaybackParameters(
-                    currentPrefs.playbackSpeed.coerceIn(0.5f, 2.0f),
-                    if (currentPrefs.preservePitch) 1.0f else currentPrefs.playbackSpeed.coerceIn(0.5f, 2.0f)
+                val speed = currentPrefs.playbackSpeed.coerceIn(0.5f, 2.0f)
+                val targetParams = PlaybackParameters(
+                    speed,
+                    if (currentPrefs.preservePitch) 1.0f else speed
                 )
+                if (player.playbackParameters != targetParams) {
+                    player.playbackParameters = targetParams
+                }
             }
         }
 
         serviceScope.launch {
-            container.audioEffectsManager.attachToSession(player.audioSessionId)
-            PlaybackServiceBridge.updateAudioSessionId(player.audioSessionId)
+            val sid = player.audioSessionId
+            if (sid > 0) {
+                container.audioEffectsManager.attachToSession(sid)
+                PlaybackServiceBridge.updateAudioSessionId(sid)
+            }
         }
 
         serviceScope.launch {
@@ -187,6 +208,58 @@ class PlaybackService : MediaLibraryService() {
                 PlaybackServiceBridge.updateSleepTimerState(st)
             }
         }
+    }
+
+    /**
+     * Injects a read-only [TeeAudioProcessor] into ExoPlayer's audio sink pipeline so decoded PCM
+     * frames reach [AudioVisualizerEngine] directly with zero audio modification and zero mic permission.
+     */
+    private fun createVisualizerRenderersFactory(
+        sink: TeeAudioProcessor.AudioBufferSink
+    ): DefaultRenderersFactory {
+        return object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(sink)))
+                    .build()
+            }
+        }
+    }
+
+    /**
+     * Disables compressed audio offload ONLY while the visualizer actively needs PCM frames.
+     * Re-enables offload preference when visualizer UI is closed to maximize battery efficiency.
+     */
+    private fun applyAudioOffloadPreference(visualizerNeedsPcm: Boolean) {
+        visualizerRequestedActive = visualizerNeedsPcm
+        val offloadMode = if (visualizerNeedsPcm) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_PREFERRED
+        }
+        val offloadPrefs = player.trackSelectionParameters.audioOffloadPreferences
+            .buildUpon()
+            .setAudioOffloadMode(offloadMode)
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(offloadPrefs)
+            .build()
+
+        crossfadeDeckPlayer?.let { deck ->
+            deck.trackSelectionParameters = deck.trackSelectionParameters
+                .buildUpon()
+                .setAudioOffloadPreferences(offloadPrefs)
+                .build()
+        }
+
+        visualizerEngine.setOffloadActive(!visualizerNeedsPcm)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -227,7 +300,7 @@ class PlaybackService : MediaLibraryService() {
                         break
                     }
                 }
-                delay(250L)
+                delay(300L)
             }
         }
     }
@@ -238,8 +311,16 @@ class PlaybackService : MediaLibraryService() {
         val nextItem = player.getMediaItemAt(nextIndex)
         isCrossfading = true
 
-        // Spin up transient secondary deck for real overlapping audio crossfade
-        val outgoing = crossfadeDeckPlayer ?: ExoPlayer.Builder(this).build().also { crossfadeDeckPlayer = it }
+        val outgoing = crossfadeDeckPlayer ?: ExoPlayer.Builder(
+            this,
+            createVisualizerRenderersFactory(visualizerEngine.crossfadeBufferSink)
+        ).build().also {
+            crossfadeDeckPlayer = it
+            if (visualizerRequestedActive) {
+                applyAudioOffloadPreference(visualizerNeedsPcm = true)
+            }
+        }
+
         outgoing.setMediaItem(nextItem)
         outgoing.volume = 0f
         outgoing.playbackParameters = player.playbackParameters
@@ -252,11 +333,13 @@ class PlaybackService : MediaLibraryService() {
             val progress = step.toFloat() / steps.toFloat()
             player.volume = (1f - progress) * baseUserVolume * sleepVolumeScale
             outgoing.volume = progress * baseUserVolume * sleepVolumeScale
+            visualizerEngine.setCrossfadeMix(progress)
             delay(stepDelay)
         }
 
         val handoffPos = outgoing.currentPosition
         outgoing.stop()
+        visualizerEngine.setCrossfadeMix(0f)
         player.seekTo(nextIndex, handoffPos)
         player.volume = baseUserVolume * sleepVolumeScale
         isCrossfading = false
@@ -325,6 +408,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_SET_SLEEP_TIMER, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY))
                 .add(SessionCommand(CMD_FADE_PAUSE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
@@ -352,6 +436,12 @@ class PlaybackService : MediaLibraryService() {
                 }
                 CMD_CANCEL_SLEEP_TIMER -> sleepTimerManager.cancel()
                 CMD_FADE_PAUSE -> fadeOutAndPause()
+                CMD_SET_VISUALIZER_ACTIVE -> {
+                    val active = args.getBoolean(EXTRA_VISUALIZER_ACTIVE, false)
+                    applyAudioOffloadPreference(visualizerNeedsPcm = active)
+                    visualizerEngine.setConsumerActive(active)
+                    visualizerEngine.setPlaying(player.isPlaying)
+                }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -383,7 +473,6 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            val container = (application as MeowMelodyApp).container
             return Futures.immediateFuture(
                 runCatching {
                     val items = when (parentId) {
@@ -429,6 +518,7 @@ class PlaybackService : MediaLibraryService() {
         crossfadeJob?.cancel()
         fadeJob?.cancel()
         sleepTimerManager.cancel()
+        visualizerEngine.stop()
         crossfadeDeckPlayer?.release()
         crossfadeDeckPlayer = null
         mediaLibrarySession?.release()
@@ -451,18 +541,20 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_SET_SLEEP_TIMER = "com.meowmelody.music.CMD_SET_SLEEP_TIMER"
         const val CMD_CANCEL_SLEEP_TIMER = "com.meowmelody.music.CMD_CANCEL_SLEEP_TIMER"
         const val CMD_FADE_PAUSE = "com.meowmelody.music.CMD_FADE_PAUSE"
+        const val CMD_SET_VISUALIZER_ACTIVE = "com.meowmelody.music.CMD_SET_VISUALIZER_ACTIVE"
         const val EXTRA_TIMER_MODE = "timer_mode"
         const val EXTRA_TIMER_DURATION_MS = "timer_duration_ms"
         const val EXTRA_TIMER_TRACK_COUNT = "timer_track_count"
+        const val EXTRA_VISUALIZER_ACTIVE = "visualizer_active"
     }
 }
 
 object PlaybackServiceBridge {
-    private val _sleepTimerState = kotlinx.coroutines.flow.MutableStateFlow(SleepTimerState())
-    val sleepTimerState: kotlinx.coroutines.flow.StateFlow<SleepTimerState> = _sleepTimerState
+    private val _sleepTimerState = MutableStateFlow(SleepTimerState())
+    val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState
 
-    private val _audioSessionId = kotlinx.coroutines.flow.MutableStateFlow(0)
-    val audioSessionId: kotlinx.coroutines.flow.StateFlow<Int> = _audioSessionId
+    private val _audioSessionId = MutableStateFlow(0)
+    val audioSessionId: StateFlow<Int> = _audioSessionId
 
     fun updateSleepTimerState(state: SleepTimerState) {
         _sleepTimerState.value = state

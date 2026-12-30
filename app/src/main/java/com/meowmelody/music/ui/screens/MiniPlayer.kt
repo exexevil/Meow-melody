@@ -24,6 +24,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,28 +33,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meowmelody.music.customization.LocalMeowAccent
 import com.meowmelody.music.customization.LocalMeowCustomization
 import com.meowmelody.music.domain.MiniPlayerStyle
-import com.meowmelody.music.domain.PlaybackUiState
+import com.meowmelody.music.domain.PlaybackMetadataState
+import com.meowmelody.music.domain.PlaybackProgressState
 import com.meowmelody.music.ui.components.ArtworkImage
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun MiniPlayerBar(
-    playbackState: PlaybackUiState,
+    metadataState: PlaybackMetadataState,
+    progressFlow: StateFlow<PlaybackProgressState>,
     onExpand: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val track = playbackState.currentTrack ?: return
+    val track = metadataState.currentTrack ?: return
     val custom = LocalMeowCustomization.current
     val style = custom.playerSettings.miniPlayerStyle
     val accent = LocalMeowAccent.current
-    val progress = if (playbackState.durationMs > 0L) {
-        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
 
     val shape = when (style) {
         MiniPlayerStyle.COMPACT_PILL -> CircleShape
@@ -100,7 +102,7 @@ fun MiniPlayerBar(
                 artworkUri = track.artworkUri,
                 contentDescription = track.title,
                 cornerRadius = if (style == MiniPlayerStyle.COMPACT_PILL) 24.dp else 12.dp,
-                sizePx = 160,
+                sizePx = 144,
                 modifier = Modifier.size(if (style == MiniPlayerStyle.COMPACT_PILL) 40.dp else 46.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -121,8 +123,8 @@ fun MiniPlayerBar(
             }
             IconButton(onClick = onPlayPause, modifier = Modifier.size(40.dp)) {
                 Icon(
-                    imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                    imageVector = if (metadataState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (metadataState.isPlaying) "Pause" else "Play",
                     tint = accent
                 )
             }
@@ -131,14 +133,31 @@ fun MiniPlayerBar(
             }
         }
         if (style != MiniPlayerStyle.COMPACT_PILL) {
-            LinearProgressIndicator(
-                progress = { progress },
-                color = accent,
-                trackColor = accent.copy(alpha = 0.16f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-            )
+            MiniPlayerProgressBar(progressFlow = progressFlow, accent = accent)
         }
     }
+}
+
+/**
+ * Isolated progress bar composable so 300ms progress ticks only redraw this 2.5dp strip
+ * instead of recomposing the MiniPlayerBar artwork and text rows.
+ */
+@Composable
+private fun MiniPlayerProgressBar(
+    progressFlow: StateFlow<PlaybackProgressState>,
+    accent: Color
+) {
+    val progressState by progressFlow.collectAsStateWithLifecycle()
+    val progress = if (progressState.durationMs > 0L) {
+        (progressState.positionMs.toFloat() / progressState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    LinearProgressIndicator(
+        progress = { progress },
+        color = accent,
+        trackColor = accent.copy(alpha = 0.16f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.5.dp)
+    )
 }

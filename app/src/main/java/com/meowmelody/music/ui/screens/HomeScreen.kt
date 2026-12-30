@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,6 +64,10 @@ import com.meowmelody.music.ui.components.EmptyStateView
 @Composable
 fun HomeScreen(
     tracks: List<Track>,
+    recentlyPlayed: List<Track>,
+    recentlyAdded: List<Track>,
+    favorites: List<Track>,
+    mostPlayed: List<Track>,
     albums: List<Album>,
     artists: List<Artist>,
     playlists: List<Playlist>,
@@ -81,11 +86,6 @@ fun HomeScreen(
     val orderedSections = remember(custom.homeSections) {
         custom.homeSections.filter { it.visible }.sortedBy { it.order }
     }
-
-    val recentlyPlayed = remember(tracks) { tracks.filter { it.lastPlayedMs > 0L }.sortedByDescending { it.lastPlayedMs }.take(12) }
-    val recentlyAdded = remember(tracks) { tracks.sortedByDescending { it.dateAddedSec }.take(12) }
-    val favorites = remember(tracks) { tracks.filter { it.isFavorite }.take(12) }
-    val mostPlayed = remember(tracks) { tracks.filter { it.playCount > 0 }.sortedByDescending { it.playCount }.take(12) }
 
     LazyColumn(
         modifier = Modifier
@@ -285,7 +285,7 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 18.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(albums.take(10), key = { it.id }) { album ->
+                                items(albums.take(10), key = { it.id }, contentType = { "album_card" }) { album ->
                                     AlbumCard(
                                         album = album,
                                         onClick = { onOpenAlbum(album) },
@@ -309,7 +309,7 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 18.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(artists.take(10), key = { it.name }) { artist ->
+                                items(artists.take(10), key = { it.name }, contentType = { "artist_chip" }) { artist ->
                                     Column(
                                         modifier = Modifier
                                             .width(96.dp)
@@ -320,7 +320,7 @@ fun HomeScreen(
                                             artworkUri = artist.artworkUri,
                                             contentDescription = artist.name,
                                             cornerRadius = 48.dp,
-                                            sizePx = 220,
+                                            sizePx = 160,
                                             modifier = Modifier.size(80.dp)
                                         )
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -349,7 +349,7 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 18.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(playlists.take(8), key = { it.id }) { pl ->
+                                items(playlists.take(8), key = { it.id }, contentType = { "playlist_card" }) { pl ->
                                     Surface(
                                         shape = RoundedCornerShape(18.dp),
                                         color = MaterialTheme.colorScheme.surface,
@@ -415,8 +415,7 @@ private fun TrackShelfSection(
             contentPadding = PaddingValues(horizontal = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(tracks, key = { "${title}_${it.id}" }) { track ->
-                val idx = tracks.indexOf(track)
+            itemsIndexed(tracks, key = { _, t -> "${title}_${t.id}" }, contentType = { _, _ -> "track_shelf_card" }) { idx, track ->
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -430,7 +429,7 @@ private fun TrackShelfSection(
                             artworkUri = track.artworkUri,
                             contentDescription = track.title,
                             cornerRadius = 14.dp,
-                            sizePx = 300,
+                            sizePx = 240,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(126.dp)

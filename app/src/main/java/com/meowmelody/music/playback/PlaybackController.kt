@@ -13,7 +13,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import com.meowmelody.music.domain.PlaybackUiState
+import com.meowmelody.music.audio.AudioVisualizerEngine
+import com.meowmelody.music.domain.PlaybackMetadataState
+import com.meowmelody.music.domain.PlaybackProgressState
 import com.meowmelody.music.domain.RepeatMode
 import com.meowmelody.music.domain.SleepTimerMode
 import com.meowmelody.music.domain.Track
@@ -21,40 +23,78 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Single lifecycle-safe MediaController client communicating with PlaybackService.
- * Guarantees zero duplicate ExoPlayer instances inside Compose screens.
+ * Lifecycle-safe MediaController client communicating with [PlaybackService].
+ *
+ * Splits low-frequency [metadataState] from high-frequency [progressState] so 300ms
+ * seek-bar ticks NEVER recompose library lists, navigation bars, or the root scaffold.
+ * Also pauses the progress polling coroutine automatically whenever playback pauses
+ * or zero UI subscribers are observing progress.
  */
-class PlaybackController(private val context: Context) {
-
+class PlaybackController(
+    private val context: Context,
+    private val visualizerEngine: AudioVisualizerEngine
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private var attachedListener: Player.Listener? = null
     private var progressJob: Job? = null
     private var cachedTrackMap: Map<Long, Track> = emptyMap()
+    private var lastVisualizerCommandActive: Boolean? = null
 
-    private val _state = MutableStateFlow(PlaybackUiState())
-    val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+    private val _metadataState = MutableStateFlow(PlaybackMetadataState())
+    val metadataState: StateFlow<PlaybackMetadataState> = _metadataState.asStateFlow()
+
+    private val _progressState = MutableStateFlow(PlaybackProgressState())
+    val progressState: StateFlow<PlaybackProgressState> = _progressState.asStateFlow()
 
     init {
         scope.launch {
             PlaybackServiceBridge.sleepTimerState.collect { st ->
-                _state.value = _state.value.copy(
-                    sleepTimerMode = st.mode,
-                    sleepTimerRemainingMs = st.remainingMs,
-                    sleepTimerTracksRemaining = st.tracksRemaining
-                )
+                val current = _metadataState.value
+                if (current.sleepTimerMode != st.mode ||
+                    current.sleepTimerRemainingMs != st.remainingMs ||
+                    current.sleepTimerTracksRemaining != st.tracksRemaining
+                ) {
+                    _metadataState.value = current.copy(
+                        sleepTimerMode = st.mode,
+                        sleepTimerRemainingMs = st.remainingMs,
+                        sleepTimerTracksRemaining = st.tracksRemaining
+                    )
+                }
             }
         }
         scope.launch {
             PlaybackServiceBridge.audioSessionId.collect { id ->
-                _state.value = _state.value.copy(audioSessionId = id)
+                if (_metadataState.value.audioSessionId != id) {
+                    _metadataState.value = _metadataState.value.copy(audioSessionId = id)
+                }
+            }
+        }
+        scope.launch {
+            visualizerEngine.status.collect { st ->
+                if (_metadataState.value.visualizerStatus != st) {
+                    _metadataState.value = _metadataState.value.copy(visualizerStatus = st)
+                }
+            }
+        }
+        // Automatically pause/resume the progress ticker based on active UI collectors
+        scope.launch {
+            _progressState.subscriptionCount.collect { count ->
+                if (count > 0 && controller?.isPlaying == true) {
+                    ensureProgressTicker()
+                } else if (count == 0) {
+                    stopProgressTicker()
+                }
             }
         }
     }
@@ -67,8 +107,11 @@ class PlaybackController(private val context: Context) {
         future.addListener(
             {
                 runCatching {
-                    controller = future.get().also { attachListener(it) }
-                    syncStateFromController()
+                    val mediaController = future.get()
+                    controller = mediaController
+                    attachListener(mediaController)
+                    syncMetadataAndProgress()
+                    lastVisualizerCommandActive?.let { sendVisualizerActiveCommand(it) }
                 }
             },
             ContextCompat.getMainExecutor(context)
@@ -77,40 +120,83 @@ class PlaybackController(private val context: Context) {
 
     fun updateTrackCatalog(tracks: List<Track>) {
         cachedTrackMap = tracks.associateBy { it.id }
-        syncStateFromController()
+        if (controller != null) {
+            syncMetadataAndProgress()
+        }
+    }
+
+    fun setVisualizerActive(active: Boolean) {
+        lastVisualizerCommandActive = active
+        visualizerEngine.setConsumerActive(active)
+        sendVisualizerActiveCommand(active)
+    }
+
+    private fun sendVisualizerActiveCommand(active: Boolean) {
+        val player = controller ?: return
+        val args = Bundle().apply { putBoolean(PlaybackService.EXTRA_VISUALIZER_ACTIVE, active) }
+        player.sendCustomCommand(SessionCommand(PlaybackService.CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY), args)
     }
 
     private fun attachListener(player: Player) {
-        player.addListener(object : Player.Listener {
+        attachedListener?.let { player.removeListener(it) }
+        val listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
-                syncStateFromController()
+                syncMetadataAndProgress()
             }
-        })
-        startProgressTicker()
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                visualizerEngine.setPlaying(isPlaying)
+                if (isPlaying && _progressState.subscriptionCount.value > 0) {
+                    ensureProgressTicker()
+                } else {
+                    stopProgressTicker()
+                    syncProgressOnly()
+                }
+            }
+        }
+        attachedListener = listener
+        player.addListener(listener)
     }
 
-    private fun startProgressTicker() {
-        progressJob?.cancel()
+    private fun ensureProgressTicker() {
+        if (progressJob?.isActive == true) return
         progressJob = scope.launch {
-            while (true) {
+            while (isActive) {
                 val player = controller
-                if (player != null && player.isPlaying) {
-                    _state.value = _state.value.copy(
-                        positionMs = player.currentPosition.coerceAtLeast(0L),
-                        durationMs = player.duration.coerceAtLeast(0L)
-                    )
+                if (player == null || !player.isPlaying || _progressState.subscriptionCount.value == 0) {
+                    break
                 }
-                delay(250L)
+                syncProgressOnly()
+                delay(300L)
             }
         }
     }
 
-    private fun syncStateFromController() {
+    private fun stopProgressTicker() {
+        progressJob?.cancel()
+        progressJob = null
+    }
+
+    private fun syncProgressOnly() {
+        val player = controller ?: return
+        val currentTrackDuration = _metadataState.value.currentTrack?.durationMs ?: 0L
+        val nextPos = player.currentPosition.coerceAtLeast(0L)
+        val nextDur = player.duration.coerceAtLeast(currentTrackDuration)
+        val cur = _progressState.value
+        if (cur.positionMs != nextPos || cur.durationMs != nextDur) {
+            _progressState.value = PlaybackProgressState(positionMs = nextPos, durationMs = nextDur)
+        }
+    }
+
+    private fun syncMetadataAndProgress() {
         val player = controller ?: return
         val count = player.mediaItemCount
-        val queue = (0 until count).mapNotNull { idx ->
+        val queue = ArrayList<Track>(count)
+        for (idx in 0 until count) {
             val id = player.getMediaItemAt(idx).mediaId.toLongOrNull()
-            id?.let { cachedTrackMap[it] }
+            if (id != null) {
+                cachedTrackMap[id]?.let { queue.add(it) }
+            }
         }
         val currentIdx = player.currentMediaItemIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
         val currentTrack = player.currentMediaItem?.mediaId?.toLongOrNull()?.let { cachedTrackMap[it] }
@@ -122,18 +208,27 @@ class PlaybackController(private val context: Context) {
             else -> RepeatMode.OFF
         }
 
-        _state.value = _state.value.copy(
+        val prev = _metadataState.value
+        val next = prev.copy(
             currentTrack = currentTrack,
             isPlaying = player.isPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
-            positionMs = player.currentPosition.coerceAtLeast(0L),
-            durationMs = player.duration.coerceAtLeast(currentTrack?.durationMs ?: 0L),
             repeatMode = repeatMode,
             isShuffled = player.shuffleModeEnabled,
             playbackSpeed = player.playbackParameters.speed,
             queue = queue,
             currentQueueIndex = currentIdx
         )
+        if (next != prev) {
+            _metadataState.value = next
+        }
+        syncProgressOnly()
+
+        if (player.isPlaying && _progressState.subscriptionCount.value > 0) {
+            ensureProgressTicker()
+        } else {
+            stopProgressTicker()
+        }
     }
 
     fun playTracks(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
@@ -147,7 +242,7 @@ class PlaybackController(private val context: Context) {
         player.shuffleModeEnabled = shuffle
         player.prepare()
         player.play()
-        syncStateFromController()
+        syncMetadataAndProgress()
     }
 
     fun playSingleUri(uri: Uri, title: String) {
@@ -174,7 +269,7 @@ class PlaybackController(private val context: Context) {
 
     fun seekTo(positionMs: Long) {
         controller?.seekTo(positionMs.coerceAtLeast(0L))
-        syncStateFromController()
+        syncProgressOnly()
     }
 
     fun next() {
@@ -189,6 +284,7 @@ class PlaybackController(private val context: Context) {
         val player = controller ?: return
         if (player.currentPosition > 3000L) {
             player.seekTo(0L)
+            syncProgressOnly()
         } else if (player.hasPreviousMediaItem()) {
             player.seekToPreviousMediaItem()
         }
@@ -197,7 +293,7 @@ class PlaybackController(private val context: Context) {
     fun toggleShuffle() {
         val player = controller ?: return
         player.shuffleModeEnabled = !player.shuffleModeEnabled
-        syncStateFromController()
+        syncMetadataAndProgress()
     }
 
     fun cycleRepeatMode() {
@@ -207,7 +303,7 @@ class PlaybackController(private val context: Context) {
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
-        syncStateFromController()
+        syncMetadataAndProgress()
     }
 
     fun addNext(track: Track) {
@@ -217,7 +313,7 @@ class PlaybackController(private val context: Context) {
         } else {
             val insertAt = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
             player.addMediaItem(insertAt, track.toMediaItem())
-            syncStateFromController()
+            syncMetadataAndProgress()
         }
     }
 
@@ -228,7 +324,7 @@ class PlaybackController(private val context: Context) {
             playTracks(tracks)
         } else {
             player.addMediaItems(tracks.map { it.toMediaItem() })
-            syncStateFromController()
+            syncMetadataAndProgress()
         }
     }
 
@@ -236,7 +332,7 @@ class PlaybackController(private val context: Context) {
         val player = controller ?: return
         if (index in 0 until player.mediaItemCount) {
             player.removeMediaItem(index)
-            syncStateFromController()
+            syncMetadataAndProgress()
         }
     }
 
@@ -244,19 +340,19 @@ class PlaybackController(private val context: Context) {
         val player = controller ?: return
         if (fromIndex in 0 until player.mediaItemCount && toIndex in 0 until player.mediaItemCount) {
             player.moveMediaItem(fromIndex, toIndex)
-            syncStateFromController()
+            syncMetadataAndProgress()
         }
     }
 
     fun clearQueue() {
         controller?.clearMediaItems()
-        syncStateFromController()
+        syncMetadataAndProgress()
     }
 
     fun setPlaybackSpeed(speed: Float, preservePitch: Boolean) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
         controller?.playbackParameters = PlaybackParameters(clamped, if (preservePitch) 1.0f else clamped)
-        syncStateFromController()
+        syncMetadataAndProgress()
     }
 
     fun setSleepTimerDuration(durationMs: Long) {
@@ -287,10 +383,15 @@ class PlaybackController(private val context: Context) {
     }
 
     fun release() {
-        progressJob?.cancel()
+        stopProgressTicker()
+        attachedListener?.let { listener ->
+            controller?.removeListener(listener)
+        }
+        attachedListener = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         controller = null
+        scope.cancel()
     }
 
     private fun Track.toMediaItem(): MediaItem {

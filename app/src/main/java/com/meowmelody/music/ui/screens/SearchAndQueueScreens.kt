@@ -131,7 +131,7 @@ fun SearchScreen(
                     item {
                         Text("Songs (${results.songs.size})", style = MaterialTheme.typography.titleMedium, color = accent, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
                     }
-                    itemsIndexed(results.songs.take(40), key = { _, t -> "s_${t.id}" }) { idx, track ->
+                    itemsIndexed(results.songs.take(40), key = { _, t -> "s_${t.id}" }, contentType = { _, _ -> "song_row" }) { idx, track ->
                         SongRow(
                             track = track,
                             isCurrent = track.id == currentTrackId,
@@ -150,7 +150,7 @@ fun SearchScreen(
                 }
                 if (results.albums.isNotEmpty()) {
                     item { Text("Albums (${results.albums.size})", style = MaterialTheme.typography.titleMedium, color = accent, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) }
-                    items(results.albums.take(10), key = { "a_${it.id}" }) { album ->
+                    items(results.albums.take(10), key = { "a_${it.id}" }, contentType = { "album_search_row" }) { album ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -169,7 +169,7 @@ fun SearchScreen(
                 }
                 if (results.artists.isNotEmpty()) {
                     item { Text("Artists (${results.artists.size})", style = MaterialTheme.typography.titleMedium, color = accent, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) }
-                    items(results.artists.take(10), key = { "ar_${it.name}" }) { artist ->
+                    items(results.artists.take(10), key = { "ar_${it.name}" }, contentType = { "artist_search_row" }) { artist ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -243,7 +243,7 @@ fun QueueScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                itemsIndexed(queue, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
+                itemsIndexed(queue, key = { idx, t -> "${idx}_${t.id}" }, contentType = { _, _ -> "queue_row" }) { idx, track ->
                     val isCurrent = idx == currentIndex
                     Surface(
                         shape = RoundedCornerShape(16.dp),

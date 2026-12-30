@@ -91,7 +91,7 @@ fun FoldersScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(folders, key = { it.path }) { folder ->
+                items(folders, key = { it.path }, contentType = { "folder_row" }) { folder ->
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,

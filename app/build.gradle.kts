@@ -83,6 +83,10 @@ ksp {
     arg("room.incremental", "true")
 }
 
+composeCompiler {
+    stabilityConfigurationFile.set(layout.projectDirectory.file("compose_compiler_config.conf"))
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -114,6 +118,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.palette.ktx)
+    implementation(libs.androidx.profileinstaller)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)

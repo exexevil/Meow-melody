@@ -2,60 +2,40 @@
 
 **Meow Melody** (`com.meowmelody.music`) is a genuine, offline-first **native Android music player** built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Jetpack Media3 (ExoPlayer + MediaLibraryService)**, **Room**, and **Jetpack DataStore** — packaged with a verified **Gradle 8.9 Wrapper** and automated **GitHub Actions APK workflows**.
 
-> **Note:** This repository also includes a lightweight documentation viewer shell used for previewing the repository structure inside browser-based workspaces. The actual music player application is 100% native Android Kotlin/Jetpack Compose under `app/`.
+> **Note:** This repository also includes a lightweight read-only Vite/React repository explorer shell for inspecting module metadata inside browser-based workspaces. The actual music player application is 100% native Android Kotlin/Jetpack Compose under `app/`.
 
 ---
 
-## Core Features Implemented
+## Re-Engineered Performance & Visualizer Architecture
 
-- **Finger-Following Pill Navigation (`PillNavigationBar.kt`)**
-  - Continuous horizontal drag tracking via `pointerInput(detectHorizontalDragGestures)` + `Animatable`
-  - Synced frame-by-frame with `HorizontalPager` page swipe progress
-  - Elastic capsule stretch, cancel snap-back, haptic ticks, tap animations
-  - 10 pill style presets (Minimal, Glass, Floating, Filled Capsule, Outline Capsule, Compact Icon, Icon & Label, Floating Bottom, Top Horizontal, Adaptive)
-  - Wide-screen adaptive `PillNavigationRail`
-- **Dedicated Navigation Editor (`NavigationEditorScreen.kt`)**
-  - Add/remove/hide/restore destinations while preserving at least 1 primary destination
-  - Hidden buttons remain reachable inside the **More** directory
-  - Reorder items, rename labels, choose from 20 Material Rounded icons, pick default landing screen
-  - Live interactive preview bar with sliders for corner radius, height, icon size, label size, transparency, and animation speed
-- **Deep Customization Engine (`Theme.kt`, `PreferencesRepository.kt`)**
-  - Light, Dark, AMOLED Black, System, and Android 12+ Dynamic Color
-  - Custom hex accent palettes, corner radii, surface transparency, layout density
-  - 8 built-in presets (`Meow Glass`, `Midnight`, `Minimal`, `AMOLED`, `Aurora`, `Studio`, `Classic`, `Natural`) + custom save/delete
-- **Offline Music Library (`MediaStoreScanner.kt`, `AppDatabase.kt`)**
-  - Scoped-storage compliant (`READ_MEDIA_AUDIO` on Android 13+, `READ_EXTERNAL_STORAGE` on older versions)
-  - Incremental scanning preserving favorites, playlists, ratings, notes, tags, play counts, and lyrics across rescans
-  - Songs (with alphabetical fast-scroll rail & multi-select), Albums (grid/list), Artists (multi-artist split), Genres (multi-genre split), Folders (with exclusion), Favorites, Smart & Custom Playlists (M3U/M3U8 import & export), Duplicate finder, Grouped search with history
-- **Native Playback Engine (`PlaybackService.kt`, `PlaybackController.kt`)**
-  - Media3 `MediaLibraryService` + singleton `ExoPlayer` (no duplicate player instances)
-  - Gapless playback, real player-level fade-in/out/resume-fade, **dual-player crossfade** when crossfade duration > 0
-  - Audio focus, becoming-noisy headphone disconnect pause, playback speed & pitch preservation
-  - Notification, lock-screen, Bluetooth headset controls, and Android Auto browse tree
-  - Background-safe Sleep Timer (duration with gradual fade-out, end of track, track count)
-- **Audio Effects & Visualizer (`AudioEffectsManager.kt`, `AudioVisualizerEngine.kt`)**
-  - Hardware `Equalizer`, `BassBoost`, `Virtualizer`, `LoudnessEnhancer`, `PresetReverb` attached to ExoPlayer's `audioSessionId`
-  - 11 EQ presets, ReplayGain multiplier calculation, output device detection (Speaker / Wired / Bluetooth)
-  - `Visualizer` attached directly to playback `audioSessionId` (**no microphone permission requested!**) with 5 Canvas styles (Spectrum Bars, Waveform, Circular Spectrum, Frequency Line, Minimal Pulse)
-- **Now Playing (10 Layouts) & Mini-Player (4 Styles)**
-  - Distinct layouts: Minimal, Large Artwork, Glass, Editorial Blur, Classic, Compact, Gradient, Dynamic Artwork, Studio, Custom
-  - Swipe artwork next/prev, swipe down collapse, double-tap configurable action, LRC + word-level lyrics parser with offset & editor, bookmarks, 5-star ratings
-- **5 Real Home-Screen AppWidgets** (`Minimal`, `Compact`, `Standard`, `Artwork`, `Glass`) wired directly to `PlaybackService`
-- **Versioned JSON Backup & Restore** via SAF (playlists, favorites, ratings, notes, tags, lyrics, nav config, theme, presets, EQ profiles)
+### 1. Real-Time Media3 PCM Audio Visualizer (Zero `RECORD_AUDIO`!)
+- Replaced the legacy `android.media.audiofx.Visualizer` API with a **Media3 `TeeAudioProcessor.AudioBufferSink`** injected into both the primary `ExoPlayer` and crossfade secondary deck via `DefaultRenderersFactory.buildAudioSink()`.
+- Lock-free, pre-allocated ring buffers (`PcmRingBuffer`) decode `PCM_8BIT`, `PCM_16BIT`, `PCM_24BIT`, `PCM_32BIT`, and `PCM_FLOAT` safely using indexed `ByteBuffer` reads (zero allocations and zero buffer mutation on the audio thread).
+- Pure-Kotlin **`VisualizerSignalProcessor`** implements Hann windowing, iterative radix-2 Cooley-Tukey FFT (`1024` samples), logarithmic frequency-band mapping (`35 Hz`–`15.5 kHz`), noise-floor gating, asymmetric attack/release smoothing, and gravity peak decay.
+- Dynamically toggles `TrackSelectionParameters.AudioOffloadPreferences` (`AUDIO_OFFLOAD_MODE_DISABLED` only while the visualizer is visible and active; `AUDIO_OFFLOAD_MODE_PREFERRED` otherwise for battery savings).
+- Draw-phase-only **`VisualizerCanvas`** with pre-allocated `Path` instances drives all 5 styles (`Spectrum Bars`, `Waveform`, `Frequency Line`, `Circular Spectrum`, `Minimal Pulse`) without recomposing the screen tree.
+
+### 2. Incremental Generation-Aware MediaStore Sync & Room v2
+- **Room Database v2** with non-destructive **`MIGRATION_1_2`** adding indexes on `tracks(albumId)`, `tracks(dateAddedSec)`, `tracks(folderPath)`, `tracks(artist)`, `bookmarks(trackId)`, and `play_history(playedAtMs, trackId)`. Preserves all playlists, favorites, ratings, notes, lyrics, queues, and overrides.
+- **API 30+ Incremental Sync (`MediaStoreScanner.kt`)**: inspects `MediaStore.getVersion()` and `MediaStore.getGeneration()` per volume, skips warm-launch scans completely when unchanged, queries only `GENERATION_ADDED > lastGen OR GENERATION_MODIFIED > lastGen`, and reconciles deletions via lightweight `_ID`-only queries chunked into SQLite-safe batches of **450 IDs** inside `withTransaction` (fixes the `>900`-track deletion bug).
+- **Debounced `ContentObserver`** (1.5s) and coroutine `Mutex` guard prevent duplicate concurrent scans.
+
+### 3. Split Playback State, Startup, ViewModel & Low-RAM Rendering
+- **`PlaybackController.kt`** splits low-frequency `PlaybackMetadataState` from high-frequency `PlaybackProgressState`. The 300ms progress ticker stops automatically whenever playback is paused or zero UI collectors are attached.
+- **`LibraryViewModel.kt`** moves all Room entity mapping, album/artist/genre/folder grouping, duplicate detection, and Home shelf sorting onto `Dispatchers.Default` with `SharingStarted.WhileSubscribed(5_000)` and `SavedStateHandle` destination persistence.
+- **Compose Compiler Stability Config** (`app/compose_compiler_config.conf`) marks `com.meowmelody.music.domain.*` and standard collections stable for Kotlin `2.0.21`.
+- **Coil 2.7.0 `ImageLoaderFactory`** in `MeowMelodyApp.kt` configures RAM-aware `MemoryCache` (14% low-RAM / 20% balanced / 24% high-end), bounded `DiskCache` (`artwork_cache`), `RGB_565` bitmaps on entry-level devices, and subcomposition-free `AsyncImage` in `CommonComponents.kt`.
+- **`DevicePerformance.kt`** adapts rendering for modest hardware (such as **realme C31 / Android 13 / <= 4 GB RAM**): replaces expensive full-screen `Modifier.blur()` with atmospheric radial gradients on low-RAM devices, caps visualizer FPS, and offers an `Auto / Full Quality / Balanced / Low-Power` selector in Settings.
+- All Compose lazy lists declare explicit `contentType` and stable keys; eliminated O(n) `indexOf(track)` calls; added manual-scroll cooldown in `LyricsPanel`.
+- Added `androidx.profileinstaller:profileinstaller:1.4.1` for faster AOT profile compilation on Android devices.
 
 ---
 
 ## Automated APK Build (GitHub Actions)
 
-Workflow file: `.github/workflows/android-build.yml`
-
-1. Upload this repository to GitHub (push to `main` or `master`).
-2. Open the **Actions** tab and run **Meow Melody Android APK Build** (also runs automatically on push and PR).
-3. Download the generated APK artifact named **`Meow-Melody-debug-apk`** (`app/build/outputs/apk/debug/app-debug.apk`).
-
-Optional signed release workflow: `.github/workflows/android-release.yml` (configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` in GitHub Secrets).
-
-## Local Build (Android Studio / CLI)
+Workflow files:
+- `.github/workflows/android-build.yml` — builds, unit-tests, lints, validates (`unzip -t`), and uploads **`MeowMelody-debug-apk`** (`app/build/outputs/apk/debug/app-debug.apk`).
+- `.github/workflows/android-release.yml` — builds signed (when all 4 signing secrets are configured, using `$RUNNER_TEMP` with guaranteed cleanup) or unsigned release APKs.
 
 ```bash
 chmod +x gradlew
@@ -65,10 +45,13 @@ chmod +x gradlew
 ./gradlew :app:assembleDebug
 ```
 
-Expected output: `app/build/outputs/apk/debug/app-debug.apk`
+---
 
-## Known Limitations & Real-Device Testing Notes
+## Verification Status & Known Limitations
 
-- This project was generated in a container without JDK / Android SDK installed, so Gradle APK compilation, JUnit execution, and Lint checks run in **GitHub Actions** (or local Android Studio) rather than inside this browser sandbox.
-- Hardware-dependent features requiring real Android device verification: `android.media.audiofx.Equalizer`/`BassBoost`/`Virtualizer`/`Visualizer` availability (varies by OEM audio driver), Android Auto head-unit connection, Bluetooth AVRCP headset buttons, scoped-storage `MediaStore` direct file tag writes (`RecoverableSecurityException` prompt flow), and home-screen AppWidget rendering across launchers.
-- Chromecast (Google Cast SDK) is not bundled so the core APK stays strictly offline-first with zero `INTERNET` permission or proprietary Cast dependencies.
+- **Verified inside this container (no JDK / Android SDK present):**
+  - Static Kotlin/XML structural checks across all source, test, and resource files (valid XML, balanced braces, no `RECORD_AUDIO`/`INTERNET`, no `SubcomposeAsyncImage` or legacy `android.media.audiofx.Visualizer` references).
+  - Companion read-only explorer unit tests, TypeScript/Vite build, lint, and headless browser visual inspection.
+- **Must be executed in GitHub Actions or on a physical Android device (e.g., realme C31):**
+  - Full Gradle compilation (`assembleDebug`, `assembleRelease`), `lintDebug`, and JUnit 4 tests (`VisualizerSignalProcessorTest`, `SyncLogicTest`, `LibraryLogicTest`, `QueueLogicTest`, `NavigationLogicTest`).
+  - Real-device playback/visualizer validation (PCM responsiveness across MP3/FLAC/OGG/M4A/WAV, crossfade handoff, offload toggle, OEM EQ effects, Bluetooth AVRCP, Android Auto, AppWidgets, and scroll frame timing).

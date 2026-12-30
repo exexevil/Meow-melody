@@ -173,7 +173,7 @@ fun SongsScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 6.dp, end = 22.dp, bottom = 180.dp)
                 ) {
-                    itemsIndexed(sorted, key = { _, track -> track.id }) { idx, track ->
+                    itemsIndexed(sorted, key = { _, track -> track.id }, contentType = { _, _ -> "song_row" }) { idx, track ->
                         SongRow(
                             track = track,
                             isCurrent = track.id == currentTrackId,

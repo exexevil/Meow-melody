@@ -302,6 +302,14 @@ enum class AudioOutputTarget(val displayName: String) {
 }
 
 @Serializable
+enum class PerformanceMode(val displayName: String) {
+    AUTO("Auto (Adaptive)"),
+    QUALITY("Full Quality"),
+    BALANCED("Balanced"),
+    LOW_POWER("Low-Power")
+}
+
+@Serializable
 data class FullCustomizationState(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val palette: ColorPaletteConfig = ColorPaletteConfig(),
@@ -314,6 +322,7 @@ data class FullCustomizationState(
     val animationSettings: AnimationSettings = AnimationSettings(),
     val homeSections: List<HomeSectionConfig> = defaultHomeSections(),
     val playbackPrefs: PlaybackPrefs = PlaybackPrefs(),
+    val performanceMode: PerformanceMode = PerformanceMode.AUTO,
     val widgetStyle: String = "GLASS",
     val activePresetName: String = "Meow Glass"
 ) {

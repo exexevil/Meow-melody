@@ -38,6 +38,8 @@ class PreferencesRepository(private val context: Context) {
         val ACTIVE_EQ_PROFILE_ID = stringPreferencesKey("active_eq_profile_id")
         val ACTIVE_QUEUE_ID = stringPreferencesKey("active_queue_id")
         val SONG_SORT = stringPreferencesKey("song_sort_json")
+        val SYNC_METADATA = stringPreferencesKey("sync_volume_metadata_json")
+        val LAST_DESTINATION = stringPreferencesKey("last_destination_id")
     }
 
     val customizationFlow: Flow<FullCustomizationState> = context.meowDataStore.data.map { prefs ->
@@ -82,6 +84,36 @@ class PreferencesRepository(private val context: Context) {
         val raw = prefs[Keys.SONG_SORT]
         if (raw.isNullOrBlank()) SortOrder()
         else runCatching { json.decodeFromString<SortOrder>(raw) }.getOrElse { SortOrder() }
+    }
+
+    val lastDestinationFlow: Flow<String?> = context.meowDataStore.data.map { prefs ->
+        prefs[Keys.LAST_DESTINATION]
+    }
+
+    suspend fun getSyncVolumeStates(): List<com.meowmelody.music.domain.SyncVolumeState> {
+        val raw = context.meowDataStore.data.first()[Keys.SYNC_METADATA]
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<com.meowmelody.music.domain.SyncVolumeState>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveSyncVolumeStates(states: List<com.meowmelody.music.domain.SyncVolumeState>) {
+        context.meowDataStore.edit { prefs ->
+            prefs[Keys.SYNC_METADATA] = json.encodeToString(states)
+        }
+    }
+
+    suspend fun clearSyncVolumeStates() {
+        context.meowDataStore.edit { prefs ->
+            prefs.remove(Keys.SYNC_METADATA)
+        }
+    }
+
+    suspend fun setLastDestination(destinationName: String) {
+        context.meowDataStore.edit { prefs ->
+            prefs[Keys.LAST_DESTINATION] = destinationName
+        }
     }
 
     suspend fun getCustomization(): FullCustomizationState = customizationFlow.first()

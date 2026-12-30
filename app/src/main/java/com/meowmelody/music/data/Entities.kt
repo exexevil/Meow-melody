@@ -5,7 +5,15 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.meowmelody.music.domain.Track
 
-@Entity(tableName = "tracks")
+@Entity(
+    tableName = "tracks",
+    indices = [
+        Index("albumId"),
+        Index("dateAddedSec"),
+        Index("folderPath"),
+        Index("artist")
+    ]
+)
 data class TrackEntity(
     @PrimaryKey val id: Long,
     val contentUri: String,
@@ -88,7 +96,10 @@ data class LyricsCacheEntity(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "bookmarks")
+@Entity(
+    tableName = "bookmarks",
+    indices = [Index("trackId")]
+)
 data class BookmarkEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val trackId: Long,
@@ -108,7 +119,10 @@ data class SearchHistoryEntity(
     val timestampMs: Long
 )
 
-@Entity(tableName = "play_history")
+@Entity(
+    tableName = "play_history",
+    indices = [Index("playedAtMs"), Index("trackId")]
+)
 data class PlayHistoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val trackId: Long,

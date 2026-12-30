@@ -122,7 +122,7 @@ fun AlbumsScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(albums, key = { it.id }) { album ->
+                items(albums, key = { it.id }, contentType = { "album_row" }) { album ->
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -149,7 +149,7 @@ fun AlbumsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(albums, key = { it.id }) { album ->
+                items(albums, key = { it.id }, contentType = { "album_card" }) { album ->
                     AlbumCard(album = album, onClick = { selectedAlbum = album })
                 }
             }
@@ -199,7 +199,7 @@ fun ArtistsScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(artists, key = { it.name }) { artist ->
+                items(artists, key = { it.name }, contentType = { "artist_row" }) { artist ->
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -273,7 +273,7 @@ fun GenresScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(genres, key = { it.name }) { genre ->
+                items(genres, key = { it.name }, contentType = { "genre_card" }) { genre ->
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -360,7 +360,7 @@ fun CollectionDetailView(
                     }
                 }
             }
-            itemsIndexed(tracks, key = { _, track -> track.id }) { idx, track ->
+            itemsIndexed(tracks, key = { _, track -> track.id }, contentType = { _, _ -> "song_row" }) { idx, track ->
                 SongRow(
                     track = track,
                     isCurrent = track.id == currentTrackId,
