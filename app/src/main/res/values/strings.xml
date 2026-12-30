@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Meow Melody</string>
+    <string name="notification_channel_name">Music Playback</string>
+    <string name="notification_channel_description">Controls for currently playing music in Meow Melody</string>
+    <string name="widget_minimal_name">Meow Melody Minimal</string>
+    <string name="widget_compact_name">Meow Melody Compact</string>
+    <string name="widget_standard_name">Meow Melody Standard</string>
+    <string name="widget_artwork_name">Meow Melody Artwork</string>
+    <string name="widget_glass_name">Meow Melody Glass</string>
+    <string name="widget_no_track">No track playing</string>
+    <string name="widget_tap_to_play">Tap to open Meow Melody</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_previous">Previous track</string>
+    <string name="cd_next">Next track</string>
+    <string name="cd_album_art">Album artwork</string>
+</resources>

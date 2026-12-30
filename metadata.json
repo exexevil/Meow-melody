@@ -1,0 +1,6 @@
+{
+  "name": "Meow Melody",
+  "description": "Native Android music player built with Kotlin, Jetpack Compose, Material 3, Media3, Room, and DataStore, featuring finger-following pill navigation, deep customization, and automated GitHub Actions APK builds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

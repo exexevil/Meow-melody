@@ -1,0 +1,144 @@
+package com.meowmelody.music.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface TrackDao {
+    @Query("SELECT * FROM tracks")
+    fun observeAllTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks")
+    suspend fun getAllTracks(): List<TrackEntity>
+
+    @Query("SELECT * FROM track_metadata_override")
+    fun observeAllUserMeta(): Flow<List<TrackUserMetaEntity>>
+
+    @Query("SELECT * FROM track_metadata_override")
+    suspend fun getAllUserMeta(): List<TrackUserMetaEntity>
+
+    @Query("SELECT * FROM track_metadata_override WHERE trackId = :trackId")
+    suspend fun getUserMeta(trackId: Long): TrackUserMetaEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTracks(tracks: List<TrackEntity>)
+
+    @Query("DELETE FROM tracks WHERE id NOT IN (:activeIds)")
+    suspend fun deleteMissingTracks(activeIds: List<Long>)
+
+    @Query("DELETE FROM tracks")
+    suspend fun clearAllTracks()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUserMeta(meta: TrackUserMetaEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlayHistory(entry: PlayHistoryEntity)
+}
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists ORDER BY updatedAtMs DESC")
+    fun observePlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlists ORDER BY updatedAtMs DESC")
+    suspend fun getAllPlaylists(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlist_entries ORDER BY playlistId, position")
+    fun observeAllEntries(): Flow<List<PlaylistEntryEntity>>
+
+    @Query("SELECT * FROM playlist_entries WHERE playlistId = :playlistId ORDER BY position")
+    suspend fun getEntries(playlistId: Long): List<PlaylistEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylist(playlist: PlaylistEntity): Long
+
+    @Query("UPDATE playlists SET name = :name, description = :description, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun updatePlaylist(id: Long, name: String, description: String, updatedAtMs: Long)
+
+    @Query("DELETE FROM playlists WHERE id = :id")
+    suspend fun deletePlaylist(id: Long)
+
+    @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId")
+    suspend fun clearEntries(playlistId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEntries(entries: List<PlaylistEntryEntity>)
+
+    @Transaction
+    suspend fun replacePlaylistTracks(playlistId: Long, trackIds: List<Long>, updatedAtMs: Long) {
+        clearEntries(playlistId)
+        val entries = trackIds.mapIndexed { idx, trackId ->
+            PlaylistEntryEntity(playlistId = playlistId, trackId = trackId, position = idx)
+        }
+        if (entries.isNotEmpty()) insertEntries(entries)
+        updateTimestamp(playlistId, updatedAtMs)
+    }
+
+    @Query("UPDATE playlists SET updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun updateTimestamp(id: Long, updatedAtMs: Long)
+}
+
+@Dao
+interface QueueDao {
+    @Query("SELECT * FROM saved_queues")
+    fun observeQueues(): Flow<List<SavedQueueEntity>>
+
+    @Query("SELECT * FROM saved_queues")
+    suspend fun getAllQueues(): List<SavedQueueEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQueue(queue: SavedQueueEntity)
+
+    @Query("DELETE FROM saved_queues WHERE id = :id")
+    suspend fun deleteQueue(id: String)
+}
+
+@Dao
+interface ExtrasDao {
+    @Query("SELECT * FROM lyrics_cache WHERE trackId = :trackId")
+    suspend fun getLyrics(trackId: Long): LyricsCacheEntity?
+
+    @Query("SELECT * FROM lyrics_cache")
+    suspend fun getAllLyrics(): List<LyricsCacheEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLyrics(entry: LyricsCacheEntity)
+
+    @Query("DELETE FROM lyrics_cache WHERE trackId = :trackId")
+    suspend fun deleteLyrics(trackId: Long)
+
+    @Query("SELECT * FROM bookmarks WHERE trackId = :trackId ORDER BY positionMs ASC")
+    fun observeBookmarks(trackId: Long): Flow<List<BookmarkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBookmark(bookmark: BookmarkEntity)
+
+    @Query("DELETE FROM bookmarks WHERE id = :id")
+    suspend fun deleteBookmark(id: Long)
+
+    @Query("SELECT * FROM excluded_folders ORDER BY path ASC")
+    fun observeExcludedFolders(): Flow<List<ExcludedFolderEntity>>
+
+    @Query("SELECT path FROM excluded_folders")
+    suspend fun getExcludedFolders(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun excludeFolder(entity: ExcludedFolderEntity)
+
+    @Query("DELETE FROM excluded_folders WHERE path = :path")
+    suspend fun removeExcludedFolder(path: String)
+
+    @Query("SELECT * FROM search_history ORDER BY timestampMs DESC LIMIT 20")
+    fun observeSearchHistory(): Flow<List<SearchHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSearchQuery(entry: SearchHistoryEntity)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearSearchHistory()
+}

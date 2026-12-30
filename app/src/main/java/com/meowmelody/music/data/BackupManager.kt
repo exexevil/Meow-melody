@@ -1,0 +1,143 @@
+package com.meowmelody.music.data
+
+import android.content.Context
+import android.net.Uri
+import com.meowmelody.music.domain.AppearancePreset
+import com.meowmelody.music.domain.MeowMelodyBackup
+import com.meowmelody.music.domain.Playlist
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class BackupManager(
+    private val context: Context,
+    private val database: AppDatabase,
+    private val preferences: PreferencesRepository
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = true
+    }
+
+    suspend fun exportBackupToUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val customization = preferences.getCustomization()
+            val presets = preferences.customPresetsFlow.first()
+            val eqProfiles = preferences.equalizerProfilesFlow.first()
+            val userMeta = database.trackDao().getAllUserMeta()
+            val playlists = database.playlistDao().getAllPlaylists().map { pl ->
+                val entries = database.playlistDao().getEntries(pl.id)
+                Playlist(
+                    id = pl.id,
+                    name = pl.name,
+                    description = pl.description,
+                    createdAtMs = pl.createdAtMs,
+                    updatedAtMs = pl.updatedAtMs,
+                    trackIds = entries.map { it.trackId }
+                )
+            }
+            val lyrics = database.extrasDao().getAllLyrics().associate { it.trackId to it.rawText }
+            val excluded = database.extrasDao().getExcludedFolders()
+
+            val backup = MeowMelodyBackup(
+                version = 1,
+                exportedAtMs = System.currentTimeMillis(),
+                customization = customization,
+                customPresets = presets,
+                playlists = playlists,
+                favoriteTrackIds = userMeta.filter { it.isFavorite }.map { it.trackId },
+                ratings = userMeta.filter { it.rating > 0 }.associate { it.trackId to it.rating },
+                notes = userMeta.filter { it.notes.isNotBlank() }.associate { it.trackId to it.notes },
+                tags = userMeta.filter { it.personalTags.isNotBlank() }.associate { it.trackId to it.personalTags },
+                lyricsOverrides = lyrics,
+                equalizerProfiles = eqProfiles,
+                excludedFolders = excluded
+            )
+
+            val output = context.contentResolver.openOutputStream(uri)
+                ?: error("Unable to open destination file for backup")
+            output.use { stream ->
+                stream.write(json.encodeToString(backup).toByteArray(Charsets.UTF_8))
+            }
+            "Backup exported (${playlists.size} playlists, ${backup.favoriteTrackIds.size} favorites)"
+        }
+    }
+
+    suspend fun restoreBackupFromUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: error("Unable to open selected backup file")
+            val content = input.use { it.readBytes().toString(Charsets.UTF_8) }
+            val backup = json.decodeFromString<MeowMelodyBackup>(content)
+
+            preferences.saveCustomization(backup.customization)
+            backup.customPresets.forEach { preset -> preferences.saveCustomPreset(preset) }
+            if (backup.equalizerProfiles.isNotEmpty()) {
+                preferences.saveEqualizerProfiles(backup.equalizerProfiles)
+            }
+
+            val trackDao = database.trackDao()
+            val allIds = (backup.favoriteTrackIds + backup.ratings.keys + backup.notes.keys + backup.tags.keys).toSet()
+            for (trackId in allIds) {
+                val existing = trackDao.getUserMeta(trackId) ?: TrackUserMetaEntity(trackId = trackId)
+                trackDao.upsertUserMeta(
+                    existing.copy(
+                        isFavorite = if (trackId in backup.favoriteTrackIds) true else existing.isFavorite,
+                        rating = backup.ratings[trackId] ?: existing.rating,
+                        notes = backup.notes[trackId] ?: existing.notes,
+                        personalTags = backup.tags[trackId] ?: existing.personalTags
+                    )
+                )
+            }
+
+            val playlistDao = database.playlistDao()
+            val existingNames = playlistDao.getAllPlaylists().map { it.name }.toSet()
+            for (pl in backup.playlists) {
+                val targetName = if (pl.name in existingNames) "${pl.name} (Restored)" else pl.name
+                val newId = playlistDao.insertPlaylist(
+                    PlaylistEntity(
+                        name = targetName,
+                        description = pl.description,
+                        createdAtMs = pl.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+                playlistDao.replacePlaylistTracks(newId, pl.trackIds, System.currentTimeMillis())
+            }
+
+            val extrasDao = database.extrasDao()
+            backup.lyricsOverrides.forEach { (trackId, text) ->
+                extrasDao.upsertLyrics(LyricsCacheEntity(trackId = trackId, rawText = text, sourceLabel = "Restored"))
+            }
+            backup.excludedFolders.forEach { path ->
+                extrasDao.excludeFolder(ExcludedFolderEntity(path))
+            }
+
+            "Restored v${backup.version} backup (${backup.playlists.size} playlists, ${backup.customPresets.size} presets)"
+        }
+    }
+
+    suspend fun exportPresetToUri(uri: Uri, preset: AppearancePreset): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stream = context.contentResolver.openOutputStream(uri)
+                ?: error("Unable to open export file")
+            stream.use { it.write(json.encodeToString(preset).toByteArray(Charsets.UTF_8)) }
+            "Exported preset \"${preset.name}\""
+        }
+    }
+
+    suspend fun importPresetFromUri(uri: Uri): Result<AppearancePreset> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stream = context.contentResolver.openInputStream(uri)
+                ?: error("Unable to open preset file")
+            val content = stream.use { it.readBytes().toString(Charsets.UTF_8) }
+            val parsed = json.decodeFromString<AppearancePreset>(content)
+            val unique = parsed.copy(id = "imported_${System.currentTimeMillis()}", isBuiltIn = false)
+            preferences.saveCustomPreset(unique)
+            unique
+        }
+    }
+}

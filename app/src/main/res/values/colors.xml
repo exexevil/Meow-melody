@@ -1,0 +1,9 @@
+<resources>
+    <color name="mm_bg_dark">#0D0F14</color>
+    <color name="mm_surface_dark">#161A23</color>
+    <color name="mm_accent">#E8A47C</color>
+    <color name="mm_accent_secondary">#7AA2F7</color>
+    <color name="mm_text_primary">#F4F5F7</color>
+    <color name="mm_text_secondary">#9BA3B4</color>
+    <color name="mm_glass_stroke">#2EFFFFFF</color>
+</resources>

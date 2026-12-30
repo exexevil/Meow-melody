@@ -1,0 +1,21 @@
+# Node / workspace preview artifacts
+node_modules/
+dist/
+.playwright-cli/
+.env
+.env.local
+
+# Android / Gradle build artifacts
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.keystore
+*.jks
+!gradle/wrapper/gradle-wrapper.jar

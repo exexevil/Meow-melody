@@ -1,0 +1,303 @@
+package com.meowmelody.music.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.meowmelody.music.customization.LocalMeowAccent
+import com.meowmelody.music.domain.Album
+import com.meowmelody.music.domain.Artist
+import com.meowmelody.music.domain.FolderNode
+import com.meowmelody.music.domain.GenreGroup
+import com.meowmelody.music.domain.LibraryLogic
+import com.meowmelody.music.domain.NamedQueue
+import com.meowmelody.music.domain.Playlist
+import com.meowmelody.music.domain.Track
+import com.meowmelody.music.ui.components.ArtworkImage
+import com.meowmelody.music.ui.components.EmptyStateView
+import com.meowmelody.music.ui.components.SongRow
+
+@Composable
+fun SearchScreen(
+    tracks: List<Track>,
+    albums: List<Album>,
+    artists: List<Artist>,
+    genres: List<GenreGroup>,
+    folders: List<FolderNode>,
+    playlists: List<Playlist>,
+    recentSearches: List<String>,
+    currentTrackId: Long?,
+    onRecordSearch: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onAddToQueue: (List<Track>) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onEditMetadata: (Track) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val accent = LocalMeowAccent.current
+    val results = remember(query, tracks, albums, artists, genres, folders, playlists) {
+        LibraryLogic.searchLibrary(query, tracks, albums, artists, genres, folders, playlists)
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search songs, albums, artists, folders…") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
+
+        if (query.isBlank()) {
+            if (recentSearches.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Recent Searches", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onClearHistory) { Text("Clear") }
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(recentSearches) { item ->
+                        FilterChip(selected = false, onClick = { query = item }, label = { Text(item) })
+                    }
+                }
+            } else {
+                EmptyStateView("Instant Offline Search", "Matches song titles, artists, albums, genres, folders, playlists, and personal tags.")
+            }
+        } else if (results.isEmpty) {
+            EmptyStateView("No results for \"$query\"", "Try a shorter keyword or different spelling.")
+        } else {
+            LazyColumn(contentPadding = PaddingValues(bottom = 180.dp)) {
+                if (results.songs.isNotEmpty()) {
+                    item {
+                        Text("Songs (${results.songs.size})", style = MaterialTheme.typography.titleMedium, color = accent, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                    }
+                    itemsIndexed(results.songs.take(40), key = { _, t -> "s_${t.id}" }) { idx, track ->
+                        SongRow(
+                            track = track,
+                            isCurrent = track.id == currentTrackId,
+                            onClick = {
+                                onRecordSearch(query)
+                                onPlayTracks(results.songs, idx, false)
+                            },
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onPlayNext = { onAddToQueue(listOf(track)) },
+                            onAddToQueue = { onAddToQueue(listOf(track)) },
+                            onAddToPlaylist = { onAddToPlaylist(track) },
+                            onEditMetadata = { onEditMetadata(track) },
+                            onToggleHide = {}
+                        )
+                    }
+                }
+                if (results.albums.isNotEmpty()) {
+                    item { Text("Albums (${results.albums.size})", style = MaterialTheme.typography.titleMedium, color = accent, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) }
+                    items(results.albums.take(10), key = { "a_${it.id}" }) { album ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onRecordSearch(query); onPlayTracks(album.tracks, 0, false) }
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ArtworkImage(album.artworkUri, album.title, modifier = Modifier.size(44.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(album.title, style = MaterialTheme.typography.titleMedium)
+                                Text(album.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                if (results.artists.isNotEmpty()) {
+                    item { Text("Artists (${results.artists.size})", style = MaterialTheme.typography.titleMedium, color = accent, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) }
+                    items(results.artists.take(10), key = { "ar_${it.name}" }) { artist ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onRecordSearch(query); onPlayTracks(artist.tracks, 0, false) }
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(artist.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            Text("${artist.trackCount} songs", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun QueueScreen(
+    queue: List<Track>,
+    currentIndex: Int,
+    savedQueues: List<NamedQueue>,
+    onPlayAtIndex: (Int) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onRemoveAt: (Int) -> Unit,
+    onClearQueue: () -> Unit,
+    onSaveQueueAsPlaylist: (String) -> Unit,
+    onSwitchSavedQueue: (NamedQueue) -> Unit
+) {
+    val accent = LocalMeowAccent.current
+    var showSaveDialog by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Queue", style = MaterialTheme.typography.displaySmall)
+                Text("${queue.size} tracks up next", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (queue.isNotEmpty()) {
+                IconButton(onClick = { showSaveDialog = true }) {
+                    Icon(Icons.Rounded.Save, contentDescription = "Save queue as playlist")
+                }
+                IconButton(onClick = onClearQueue) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear queue")
+                }
+            }
+        }
+
+        if (savedQueues.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(savedQueues, key = { it.id }) { sq ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onSwitchSavedQueue(sq) },
+                        label = { Text("${sq.name} (${sq.trackIds.size})") }
+                    )
+                }
+            }
+        }
+
+        if (queue.isEmpty()) {
+            EmptyStateView("Queue is empty", "Play any song, album, folder, or playlist to build your active queue.")
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                itemsIndexed(queue, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
+                    val isCurrent = idx == currentIndex
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isCurrent) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onPlayAtIndex(idx) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ArtworkImage(track.artworkUri, track.title, modifier = Modifier.size(42.dp), cornerRadius = 10.dp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    track.title,
+                                    color = if (isCurrent) accent else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            IconButton(enabled = idx > 0, onClick = { onMoveItem(idx, idx - 1) }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(enabled = idx < queue.lastIndex, onClick = { onMoveItem(idx, idx + 1) }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onRemoveAt(idx) }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = "Remove from queue", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(170.dp)) }
+            }
+        }
+    }
+
+    if (showSaveDialog) {
+        var name by remember { mutableStateOf("My Queue") }
+        AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            title = { Text("Save Queue as Playlist") },
+            text = {
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Playlist name") })
+            },
+            confirmButton = {
+                Button(enabled = name.isNotBlank(), onClick = { onSaveQueueAsPlaylist(name.trim()); showSaveDialog = false }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showSaveDialog = false }) { Text("Cancel") } }
+        )
+    }
+}

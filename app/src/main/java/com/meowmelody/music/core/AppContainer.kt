@@ -1,0 +1,30 @@
+package com.meowmelody.music.core
+
+import android.content.Context
+import com.meowmelody.music.audio.AudioEffectsManager
+import com.meowmelody.music.audio.AudioVisualizerEngine
+import com.meowmelody.music.data.AppDatabase
+import com.meowmelody.music.data.BackupManager
+import com.meowmelody.music.data.PlaylistExporter
+import com.meowmelody.music.data.PreferencesRepository
+import com.meowmelody.music.library.LyricsRepository
+import com.meowmelody.music.library.MediaStoreScanner
+import com.meowmelody.music.library.MetadataEditor
+import com.meowmelody.music.playback.PlaybackController
+import com.meowmelody.music.playback.QueueRepository
+
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    val database: AppDatabase by lazy { AppDatabase.getInstance(appContext) }
+    val preferences: PreferencesRepository by lazy { PreferencesRepository(appContext) }
+    val scanner: MediaStoreScanner by lazy { MediaStoreScanner(appContext, database) }
+    val metadataEditor: MetadataEditor by lazy { MetadataEditor(appContext, database) }
+    val lyricsRepository: LyricsRepository by lazy { LyricsRepository(appContext, database) }
+    val queueRepository: QueueRepository by lazy { QueueRepository(database) }
+    val backupManager: BackupManager by lazy { BackupManager(appContext, database, preferences) }
+    val playlistExporter: PlaylistExporter by lazy { PlaylistExporter(appContext) }
+    val audioEffectsManager: AudioEffectsManager by lazy { AudioEffectsManager(appContext) }
+    val visualizerEngine: AudioVisualizerEngine by lazy { AudioVisualizerEngine() }
+    val playbackController: PlaybackController by lazy { PlaybackController(appContext) }
+}

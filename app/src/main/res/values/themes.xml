@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.MeowMelody" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/mm_bg_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
