@@ -241,7 +241,7 @@ class PlaybackService : MediaLibraryService() {
         val offloadMode = if (visualizerNeedsPcm) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
         } else {
-            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_PREFERRED
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
         }
         val offloadPrefs = player.trackSelectionParameters.audioOffloadPreferences
             .buildUpon()

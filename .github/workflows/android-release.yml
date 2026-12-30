@@ -17,16 +17,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           # Do not request the removed legacy SDK package "tools".
           packages: platform-tools
@@ -38,7 +38,7 @@ jobs:
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Make Gradle Wrapper executable
         run: chmod +x ./gradlew
@@ -79,12 +79,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$HAS_KEYSTORE" = "true" ]; then
+            trap 'rm -f "$KEYSTORE_PATH"' EXIT
             ./gradlew :app:assembleRelease --no-daemon --stacktrace \
               -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-            rm -f "$KEYSTORE_PATH"
           else
             echo "No signing secrets configured; building an unsigned release APK."
             ./gradlew :app:assembleRelease --no-daemon --stacktrace
@@ -105,7 +105,7 @@ jobs:
           done
 
       - name: Upload Release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Meow-Melody-release-apk
           path: app/build/outputs/apk/release/*.apk
