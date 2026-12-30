@@ -2,18 +2,23 @@ name: Meow Melody Android APK Build
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: ["main", "master"]
   pull_request:
-    branches: [ "main", "master" ]
+    branches: ["main", "master"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: meow-melody-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-android-apk:
     name: Build, Test & Package Debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -22,16 +27,22 @@ jobs:
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: temurin
+          java-version: "17"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The legacy SDK package "tools" was removed from Google's repository.
+          # Installing it makes sdkmanager fail before Gradle can run.
+          packages: platform-tools
+          accept-android-sdk-licenses: true
 
-      - name: Install Android SDK Platform 35 & Build Tools
+      - name: Install Android SDK Platform 35 and Build Tools
         run: |
-          sdkmanager --licenses <<< $(yes | head -n 50) || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -euo pipefail
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          sdkmanager --list_installed
 
       - name: Set up Gradle with caching
         uses: gradle/actions/setup-gradle@v4
@@ -39,36 +50,37 @@ jobs:
           gradle-home-cache-cleanup: true
 
       - name: Grant execute permission to Gradle Wrapper
-        run: chmod +x gradlew
+        run: chmod +x ./gradlew
 
-      - name: Validate Gradle Wrapper & version
+      - name: Validate Gradle Wrapper and version
         run: ./gradlew --version --no-daemon
 
       - name: Run Kotlin unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Run Android Lint check
-        run: ./gradlew :app:lintDebug --no-daemon
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
 
       - name: Assemble Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Verify generated APK artifact
+      - name: Verify generated APK
         run: |
+          set -euo pipefail
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "ERROR: APK not found at $APK_PATH"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: APK was not generated at $APK_PATH"
             exit 1
           fi
           SIZE=$(stat -c%s "$APK_PATH")
           echo "Generated APK size: $SIZE bytes"
           if [ "$SIZE" -lt 100000 ]; then
-            echo "ERROR: APK file appears too small ($SIZE bytes)"
+            echo "ERROR: APK is unexpectedly small ($SIZE bytes)"
             exit 1
           fi
           unzip -t "$APK_PATH" | tail -n 5
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Meow-Melody-debug-apk
@@ -76,7 +88,7 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: Upload Unit Test & Lint Reports
+      - name: Upload Unit Test and Lint Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
