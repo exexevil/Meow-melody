@@ -125,10 +125,32 @@ class PlaybackController(
         }
     }
 
+    private var foregroundVisualizerWanted = false
+    private var globalBackgroundWanted = false
+
     fun setVisualizerActive(active: Boolean) {
-        lastVisualizerCommandActive = active
-        visualizerEngine.setConsumerActive(active)
-        sendVisualizerActiveCommand(active)
+        foregroundVisualizerWanted = active
+        visualizerEngine.setConsumerActive(
+            com.meowmelody.music.audio.VisualizerConsumer.FOREGROUND_VISUALIZER,
+            active
+        )
+        dispatchCombinedVisualizerDemand()
+    }
+
+    fun setGlobalBackgroundConsumerActive(active: Boolean) {
+        globalBackgroundWanted = active
+        visualizerEngine.setConsumerActive(
+            com.meowmelody.music.audio.VisualizerConsumer.GLOBAL_BACKGROUND,
+            active
+        )
+        dispatchCombinedVisualizerDemand()
+    }
+
+    private fun dispatchCombinedVisualizerDemand() {
+        val anyNeeded = foregroundVisualizerWanted || globalBackgroundWanted
+        if (lastVisualizerCommandActive == anyNeeded) return
+        lastVisualizerCommandActive = anyNeeded
+        sendVisualizerActiveCommand(anyNeeded)
     }
 
     private fun sendVisualizerActiveCommand(active: Boolean) {

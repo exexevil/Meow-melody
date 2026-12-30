@@ -7,6 +7,8 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.meowmelody.music.core.AppContainer
+import com.meowmelody.music.data.TrackEntity
+import com.meowmelody.music.data.TrackUserMetaEntity
 import com.meowmelody.music.data.toDomain
 import com.meowmelody.music.domain.Album
 import com.meowmelody.music.domain.Artist
@@ -43,37 +45,141 @@ data class LibraryDerivedState(
 )
 
 /**
- * Process-safe ViewModel offloading all library grouping, deduplication, and shelf sorting
- * onto [Dispatchers.Default] with [SharingStarted.WhileSubscribed] caching.
+ * Process-safe ViewModel with strict invalidation boundaries:
  *
- * Also keeps active destination restoration via [SavedStateHandle] + DataStore and triggers
- * lightweight incremental MediaStore sync (never an unconditional full rescan on launch).
+ * - Structural library changes (track add/delete, title/artist/album/genre/folder/hidden edit)
+ *   rebuild albums, artists, genres, folders, recentlyAdded, and duplicateGroups.
+ * - Transient user-metadata updates (playCount, lastPlayedMs, isFavorite, rating, notes)
+ *   NEVER rebuild unrelated albums, artists, genres, folders, or duplicate detection!
+ *   Only the affected Track, trackMap, and directly dependent shelves (favorites, recentlyPlayed,
+ *   mostPlayed) are refreshed.
+ *
+ * Also persists active destination + Songs scroll anchor in [SavedStateHandle] for seamless
+ * back navigation and process recreation without blocking launch on scans.
  */
 class LibraryViewModel(
     private val container: AppContainer,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
+    private class StructuralCache(
+        var trackEntitiesRef: List<TrackEntity>? = null,
+        var structuralMetaHash: Int = 0,
+        var visibleTracks: List<Track> = emptyList(),
+        var albums: List<Album> = emptyList(),
+        var artists: List<Artist> = emptyList(),
+        var genres: List<GenreGroup> = emptyList(),
+        var folders: List<FolderNode> = emptyList(),
+        var duplicateGroups: List<DuplicateGroup> = emptyList(),
+        var recentlyAdded: List<Track> = emptyList(),
+        var favoritesHash: Int = 0,
+        var favorites: List<Track> = emptyList(),
+        var playStatsHash: Int = 0,
+        var recentlyPlayed: List<Track> = emptyList(),
+        var mostPlayed: List<Track> = emptyList()
+    )
+
+    private val cache = StructuralCache()
+
     val libraryState: StateFlow<LibraryDerivedState> = combine(
         container.database.trackDao().observeAllTracks(),
         container.database.trackDao().observeAllUserMeta()
     ) { trackEntities, userMetaEntities ->
-        val metaMap = userMetaEntities.associateBy { it.trackId }
+        val metaMap = HashMap<Long, TrackUserMetaEntity>(userMetaEntities.size * 2 + 1)
+        var structuralMetaHash = 1
+        var favoritesHash = 1
+        var playStatsHash = 1
+        for (m in userMetaEntities) {
+            metaMap[m.trackId] = m
+            // Hash only fields that alter grouping / visibility / duplicate signature
+            if (m.isHidden || m.customTitle != null || m.customArtist != null ||
+                m.customAlbum != null || m.customGenre != null || m.customYear != null
+            ) {
+                var h = m.trackId.hashCode()
+                h = 31 * h + if (m.isHidden) 1 else 0
+                h = 31 * h + (m.customTitle?.hashCode() ?: 0)
+                h = 31 * h + (m.customArtist?.hashCode() ?: 0)
+                h = 31 * h + (m.customAlbum?.hashCode() ?: 0)
+                h = 31 * h + (m.customGenre?.hashCode() ?: 0)
+                h = 31 * h + (m.customYear ?: 0)
+                structuralMetaHash = structuralMetaHash xor h
+            }
+            if (m.isFavorite) {
+                favoritesHash = favoritesHash xor (m.trackId.hashCode() * 31)
+            }
+            if (m.playCount > 0 || m.lastPlayedMs > 0L) {
+                var ph = m.trackId.hashCode()
+                ph = 31 * ph + m.playCount
+                ph = 31 * ph + m.lastPlayedMs.hashCode()
+                playStatsHash = playStatsHash xor ph
+            }
+        }
+
         val allTracks = trackEntities.map { it.toDomain(metaMap[it.id]) }
-        val visibleTracks = allTracks.filterNot { it.isHidden }
+        val trackMap = HashMap<Long, Track>(allTracks.size * 2 + 1)
+        for (t in allTracks) trackMap[t.id] = t
+
+        val structuralChanged = cache.trackEntitiesRef != trackEntities ||
+            cache.structuralMetaHash != structuralMetaHash
+
+        val visibleTracks = if (structuralChanged) {
+            val visible = allTracks.filterNot { it.isHidden }
+            cache.trackEntitiesRef = trackEntities
+            cache.structuralMetaHash = structuralMetaHash
+            cache.visibleTracks = visible
+            cache.albums = LibraryLogic.groupAlbums(visible)
+            cache.artists = LibraryLogic.groupArtists(visible)
+            cache.genres = LibraryLogic.groupGenres(visible)
+            cache.folders = LibraryLogic.buildFolders(visible)
+            cache.duplicateGroups = LibraryLogic.findPotentialDuplicates(visible)
+            cache.recentlyAdded = visible.sortedByDescending { it.dateAddedSec }.take(12)
+            visible
+        } else {
+            // Structural grouping unchanged — update only transient track metadata references
+            cache.visibleTracks.map { old -> trackMap[old.id] ?: old }.also {
+                cache.visibleTracks = it
+            }
+        }
+
+        val favorites = if (structuralChanged || cache.favoritesHash != favoritesHash) {
+            cache.favoritesHash = favoritesHash
+            visibleTracks.filter { it.isFavorite }.also { cache.favorites = it }
+        } else {
+            cache.favorites
+        }
+
+        val recentlyPlayed: List<Track>
+        val mostPlayed: List<Track>
+        if (structuralChanged || cache.playStatsHash != playStatsHash) {
+            cache.playStatsHash = playStatsHash
+            recentlyPlayed = visibleTracks
+                .filter { it.lastPlayedMs > 0L }
+                .sortedByDescending { it.lastPlayedMs }
+                .take(12)
+                .also { cache.recentlyPlayed = it }
+            mostPlayed = visibleTracks
+                .filter { it.playCount > 0 }
+                .sortedByDescending { it.playCount }
+                .take(12)
+                .also { cache.mostPlayed = it }
+        } else {
+            recentlyPlayed = cache.recentlyPlayed
+            mostPlayed = cache.mostPlayed
+        }
+
         LibraryDerivedState(
             allTracks = allTracks,
             visibleTracks = visibleTracks,
-            albums = LibraryLogic.groupAlbums(visibleTracks),
-            artists = LibraryLogic.groupArtists(visibleTracks),
-            genres = LibraryLogic.groupGenres(visibleTracks),
-            folders = LibraryLogic.buildFolders(visibleTracks),
-            duplicateGroups = LibraryLogic.findPotentialDuplicates(visibleTracks),
-            recentlyPlayed = visibleTracks.filter { it.lastPlayedMs > 0L }.sortedByDescending { it.lastPlayedMs }.take(12),
-            recentlyAdded = visibleTracks.sortedByDescending { it.dateAddedSec }.take(12),
-            favorites = visibleTracks.filter { it.isFavorite },
-            mostPlayed = visibleTracks.filter { it.playCount > 0 }.sortedByDescending { it.playCount }.take(12),
-            trackMap = allTracks.associateBy { it.id },
+            albums = cache.albums,
+            artists = cache.artists,
+            genres = cache.genres,
+            folders = cache.folders,
+            duplicateGroups = cache.duplicateGroups,
+            recentlyPlayed = recentlyPlayed,
+            recentlyAdded = cache.recentlyAdded,
+            favorites = favorites,
+            mostPlayed = mostPlayed,
+            trackMap = trackMap,
             isLoaded = true
         )
     }
@@ -134,6 +240,12 @@ class LibraryViewModel(
         }
     }
 
+    fun savedSongsScrollTrackId(): Long? = savedStateHandle.get<Long>(KEY_SONGS_SCROLL_TRACK_ID)
+
+    fun recordSongsScrollTrackId(trackId: Long) {
+        savedStateHandle[KEY_SONGS_SCROLL_TRACK_ID] = trackId
+    }
+
     fun syncIfNeeded() {
         viewModelScope.launch {
             container.scanner.syncIfNeeded()
@@ -148,6 +260,7 @@ class LibraryViewModel(
 
     companion object {
         private const val KEY_ACTIVE_DESTINATION = "active_destination"
+        private const val KEY_SONGS_SCROLL_TRACK_ID = "songs_scroll_track_id"
 
         fun factory(container: AppContainer): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")

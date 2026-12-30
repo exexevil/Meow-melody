@@ -82,7 +82,7 @@ fun NavigationEditorScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.88f))
     ) {
         Row(
             modifier = Modifier

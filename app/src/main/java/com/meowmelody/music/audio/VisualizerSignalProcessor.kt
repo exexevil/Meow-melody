@@ -109,8 +109,8 @@ class VisualizerSignalProcessor(
         val logRatio = ln((maxFreq / minFreq).toDouble())
         val binHz = safeSr / fftSize.toFloat()
 
-        val resultMags = outMagnitudes?.takeIf { it.size == bands } ?: FloatArray(bands)
-        val resultPeaks = outPeaks?.takeIf { it.size == bands } ?: FloatArray(bands)
+        val resultMags = outMagnitudes?.takeIf { it.size >= bands } ?: FloatArray(bands)
+        val resultPeaks = outPeaks?.takeIf { it.size >= bands } ?: FloatArray(bands)
 
         var anyEnergy = rms > 0.0008f
         for (b in 0 until bands) {

@@ -439,7 +439,6 @@ class PlaybackService : MediaLibraryService() {
                 CMD_SET_VISUALIZER_ACTIVE -> {
                     val active = args.getBoolean(EXTRA_VISUALIZER_ACTIVE, false)
                     applyAudioOffloadPreference(visualizerNeedsPcm = active)
-                    visualizerEngine.setConsumerActive(active)
                     visualizerEngine.setPlaying(player.isPlaying)
                 }
             }

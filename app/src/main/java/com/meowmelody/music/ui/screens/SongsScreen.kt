@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
@@ -32,14 +34,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.meowmelody.music.core.Formatters
 import com.meowmelody.music.customization.LocalMeowAccent
@@ -49,13 +55,26 @@ import com.meowmelody.music.domain.SortOrder
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.ui.components.EmptyStateView
 import com.meowmelody.music.ui.components.SongRow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
+/**
+ * Re-engineered native Songs library view.
+ *
+ * Key improvements:
+ * - Transparent canvas revealing the global music-reactive background behind translucent controls.
+ * - Pre-computed O(1) alphabet jump map (replaces O(n) indexOfFirst scans on every letter tap).
+ * - Track-ID-anchored scroll restoration across sorting and tab navigation.
+ * - Stable track.id keys + explicit contentType = "song_row" + zero full-list searches in row body.
+ * - Full multi-selection support (queue, favorite, playlist, clear) and all track actions preserved.
+ */
 @Composable
 fun SongsScreen(
     tracks: List<Track>,
     currentTrackId: Long?,
     sortOrder: SortOrder,
+    savedScrollTrackId: Long? = null,
+    onSaveScrollTrackId: (Long) -> Unit = {},
     onChangeSort: (SortOrder) -> Unit,
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
     onToggleFavorite: (Track) -> Unit,
@@ -72,35 +91,78 @@ fun SongsScreen(
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     val multiSelectActive = selectedIds.isNotEmpty()
 
+    // Receive pre-filtered visibleTracks from LibraryViewModel; sort once per (tracks, sortOrder)
     val sorted = remember(tracks, sortOrder) {
-        LibraryLogic.sortTracks(tracks.filterNot { it.isHidden }, sortOrder)
+        LibraryLogic.sortTracks(tracks, sortOrder)
     }
 
-    val alphabet = remember(sorted) {
-        sorted.mapNotNull { it.title.firstOrNull()?.uppercaseChar() }.distinct().sorted()
+    // O(1) index lookup map for alphabetical jump rail
+    val alphabetJumpMap = remember(sorted, sortOrder.field) {
+        if (sortOrder.field != SortField.TITLE || sorted.size <= 20) {
+            emptyMap()
+        } else {
+            val map = linkedMapOf<Char, Int>()
+            for (i in sorted.indices) {
+                val ch = sorted[i].title.firstOrNull()?.uppercaseChar() ?: continue
+                if (ch !in map) map[ch] = i
+            }
+            map.entries.sortedBy { it.key }.associate { it.key to it.value }
+        }
+    }
+
+    // Restore sensible position anchored by stable track ID after sort changes
+    LaunchedEffect(sortOrder) {
+        val anchor = savedScrollTrackId ?: return@LaunchedEffect
+        val targetIdx = sorted.indexOfFirst { it.id == anchor }
+        if (targetIdx >= 0) {
+            listState.scrollToItem(targetIdx)
+        }
+    }
+
+    // Track visible top item ID for scroll restoration across destination switches
+    LaunchedEffect(listState, sorted) {
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                sorted.getOrNull(firstIdx)?.id?.let(onSaveScrollTrackId)
+            }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (multiSelectActive) {
                 Surface(
-                    color = accent.copy(alpha = 0.16f),
-                    modifier = Modifier.fillMaxWidth()
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = { selectedIds = emptySet() }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Cancel selection")
                         }
-                        Text("${selectedIds.size} selected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text(
+                            "${selectedIds.size} selected",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = {
+                            val chosen = sorted.filter { it.id in selectedIds }
+                            chosen.firstOrNull()?.let(onAddToPlaylist)
+                            selectedIds = emptySet()
+                        }) {
+                            Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add selected to playlist")
+                        }
                         IconButton(onClick = {
                             val chosen = sorted.filter { it.id in selectedIds }
                             onAddToQueue(chosen)
@@ -113,7 +175,7 @@ fun SongsScreen(
                             chosen.forEach(onToggleFavorite)
                             selectedIds = emptySet()
                         }) {
-                            Icon(Icons.Rounded.Favorite, contentDescription = "Toggle favorite selected")
+                            Icon(Icons.Rounded.Favorite, contentDescription = "Toggle favorite selected", tint = accent)
                         }
                     }
                 }
@@ -132,9 +194,23 @@ fun SongsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(onClick = { if (sorted.isNotEmpty()) onPlayTracks(sorted, 0, true) }) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle songs", tint = accent)
+                    Surface(
+                        shape = CircleShape,
+                        color = accent.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { if (sorted.isNotEmpty()) onPlayTracks(sorted, 0, true) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle songs", tint = accent, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Shuffle", style = MaterialTheme.typography.labelMedium, color = accent, fontWeight = FontWeight.SemiBold)
+                        }
                     }
+                    Spacer(modifier = Modifier.width(4.dp))
                     Box {
                         IconButton(onClick = { showSortMenu = true }) {
                             Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort songs")
@@ -165,15 +241,23 @@ fun SongsScreen(
             if (sorted.isEmpty()) {
                 EmptyStateView(
                     title = "No songs in library",
-                    subtitle = "Grant audio permission or rescan from Home to load your local music."
+                    subtitle = "Grant audio permission or run a library scan from Home to load your local music."
                 )
             } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 6.dp, end = 22.dp, bottom = 180.dp)
+                    contentPadding = PaddingValues(
+                        start = 6.dp,
+                        end = if (alphabetJumpMap.size > 3) 26.dp else 6.dp,
+                        bottom = 140.dp
+                    )
                 ) {
-                    itemsIndexed(sorted, key = { _, track -> track.id }, contentType = { _, _ -> "song_row" }) { idx, track ->
+                    itemsIndexed(
+                        items = sorted,
+                        key = { _, track -> track.id },
+                        contentType = { _, _ -> "song_row" }
+                    ) { idx, track ->
                         SongRow(
                             track = track,
                             isCurrent = track.id == currentTrackId,
@@ -197,31 +281,28 @@ fun SongsScreen(
             }
         }
 
-        // Fast alphabetical scroll rail
-        if (sorted.size > 20 && sortOrder.field == SortField.TITLE && alphabet.size > 3) {
+        // Fast O(1) alphabetical jump rail
+        if (alphabetJumpMap.size > 3) {
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 2.dp, top = 72.dp, bottom = 160.dp)
+                    .padding(end = 3.dp, top = 76.dp, bottom = 128.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
                     .padding(vertical = 6.dp, horizontal = 3.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                alphabet.take(26).forEach { letter ->
+                alphabetJumpMap.entries.take(26).forEach { (letter, targetIdx) ->
                     Text(
                         text = letter.toString(),
                         style = MaterialTheme.typography.labelSmall,
                         color = accent,
                         modifier = Modifier
                             .clickable {
-                                val target = sorted.indexOfFirst {
-                                    it.title.firstOrNull()?.uppercaseChar() == letter
-                                }
-                                if (target >= 0) scope.launch { listState.scrollToItem(target) }
+                                scope.launch { listState.scrollToItem(targetIdx) }
                             }
-                            .padding(horizontal = 3.dp, vertical = 1.dp)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
             }

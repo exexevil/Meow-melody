@@ -20,16 +20,44 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Lock-free, zero-RECORD_AUDIO real-time audio visualizer fed directly from Media3 ExoPlayer's
- * decoded PCM stream via [TeeAudioProcessor.AudioBufferSink].
+ * Lightweight, normalized music-energy snapshot derived directly from the shared Media3 PCM FFT.
+ * Drives the global music-reactive background without spinning up a second FFT engine.
+ */
+data class MusicVisualFeatures(
+    val bass: Float = 0f,
+    val mid: Float = 0f,
+    val treble: Float = 0f,
+    val rms: Float = 0f,
+    val beatPulse: Float = 0f,
+    val energyEnvelope: Float = 0f,
+    val isPlaying: Boolean = false,
+    val timestampMs: Long = 0L
+) {
+    companion object {
+        val IDLE = MusicVisualFeatures()
+    }
+}
+
+/**
+ * Multi-consumer demand identifier so foreground visualizer and global background share one engine.
+ */
+enum class VisualizerConsumer(val mask: Int) {
+    FOREGROUND_VISUALIZER(1 shl 0),
+    GLOBAL_BACKGROUND(1 shl 1)
+}
+
+/**
+ * Lock-free, zero-RECORD_AUDIO real-time audio visualizer & feature extractor fed directly from
+ * Media3 ExoPlayer's decoded PCM stream via [TeeAudioProcessor.AudioBufferSink].
  *
- * Guarantees:
- * - No RECORD_AUDIO microphone permission required.
- * - Zero heap allocations and zero buffer position/limit mutation inside [AudioBufferSink.handleBuffer].
- * - Dual-deck crossfade awareness (primary deck + crossfade deck PCM routing).
- * - Background FFT processing throttled to 28-45 FPS only while a UI consumer is visible & playing.
- * - Smooth gravity decay to zero when paused, stopped, or hidden.
- * - Honest [VisualizerStatus] reporting (no swallowed failures).
+ * Key upgrades:
+ * - Multi-consumer bitmask ([VisualizerConsumer.FOREGROUND_VISUALIZER] + [VisualizerConsumer.GLOBAL_BACKGROUND]):
+ *   one consumer leaving never kills the other; zero consumers stops DSP completely.
+ * - Pre-allocated ping-pong double-buffered output arrays eliminating per-frame FloatArray heap
+ *   allocations during live analysis, decay, offload, and waiting states.
+ * - Derives [MusicVisualFeatures] (bass/mid/treble/RMS/beat/envelope) from the same FFT pass.
+ * - Smooth crossfade energy awareness across main and crossfade decks.
+ * - Honest [VisualizerStatus] reporting with zero playback interruption on error.
  */
 class AudioVisualizerEngine {
 
@@ -39,20 +67,40 @@ class AudioVisualizerEngine {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val processor = VisualizerSignalProcessor(fftSize = FFT_SIZE, maxBands = MAX_BANDS, waveformSize = WAVEFORM_SIZE)
+    private val processor = VisualizerSignalProcessor(
+        fftSize = FFT_SIZE,
+        maxBands = MAX_BANDS,
+        waveformSize = WAVEFORM_SIZE
+    )
 
     private val mainRing = PcmRingBuffer(RING_CAPACITY)
     private val crossfadeRing = PcmRingBuffer(RING_CAPACITY)
     private val workWindow = FloatArray(FFT_SIZE)
+    private val crossfadeWorkWindow = FloatArray(FFT_SIZE)
+
+    // Ping-pong double buffers so UI reads a stable snapshot while DSP writes the opposite slot
+    private val magSlots = Array(2) { FloatArray(MAX_BANDS) }
+    private val peakSlots = Array(2) { FloatArray(MAX_BANDS) }
+    private val waveSlots = Array(2) { FloatArray(WAVEFORM_SIZE) }
+    private var slotIndex = 0
+    private var lastBandCount = VisualizerFrame.DEFAULT_BAND_COUNT
+
+    // Lightweight envelope trackers for global background reactivity
+    private var energyEnvelope = 0f
+    private var prevBass = 0f
+    private var beatPulse = 0f
 
     private val _frame = MutableStateFlow(VisualizerFrame.EMPTY)
     val frame: StateFlow<VisualizerFrame> = _frame.asStateFlow()
+
+    private val _features = MutableStateFlow(MusicVisualFeatures.IDLE)
+    val features: StateFlow<MusicVisualFeatures> = _features.asStateFlow()
 
     private val _status = MutableStateFlow(VisualizerStatus.IDLE)
     val status: StateFlow<VisualizerStatus> = _status.asStateFlow()
 
     private val isEnabled = AtomicBoolean(true)
-    private val isConsumerActive = AtomicBoolean(false)
+    private val consumerMask = AtomicInteger(0)
     private val isPlaying = AtomicBoolean(false)
     private val isOffloaded = AtomicBoolean(false)
     private val crossfadeDeckActive = AtomicBoolean(false)
@@ -68,6 +116,10 @@ class AudioVisualizerEngine {
     val mainBufferSink: TeeAudioProcessor.AudioBufferSink = createSink(DeckId.MAIN, mainRing)
     val crossfadeBufferSink: TeeAudioProcessor.AudioBufferSink = createSink(DeckId.CROSSFADE, crossfadeRing)
 
+    private fun hasActiveConsumer(): Boolean = consumerMask.get() != 0
+
+    fun isAnyConsumerActive(): Boolean = hasActiveConsumer()
+
     private fun createSink(deck: DeckId, ring: PcmRingBuffer): TeeAudioProcessor.AudioBufferSink {
         return object : TeeAudioProcessor.AudioBufferSink {
             override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
@@ -75,8 +127,7 @@ class AudioVisualizerEngine {
             }
 
             override fun handleBuffer(buffer: ByteBuffer) {
-                // Skip PCM copy work entirely when visualizer UI is closed or disabled
-                if (!isConsumerActive.get() || !isEnabled.get()) return
+                if (!hasActiveConsumer() || !isEnabled.get()) return
                 if (!buffer.hasRemaining()) return
                 ring.writeReadOnly(buffer)
                 if (deck == DeckId.CROSSFADE) {
@@ -96,25 +147,33 @@ class AudioVisualizerEngine {
         this.isEnabled.set(enabled)
         this.activeBandCount.set(barCount.coerceIn(8, MAX_BANDS))
         this.sensitivity = sensitivity.coerceIn(0.3f, 2.8f)
-        val cappedFps = if (lowPower) targetFps.coerceAtMost(24) else targetFps.coerceIn(18, 50)
+        val cappedFps = if (lowPower) targetFps.coerceAtMost(24) else targetFps.coerceIn(18, 45)
         this.targetFps.set(cappedFps)
-        if (!enabled) {
+        if (!enabled && !hasActiveConsumer()) {
             setStatus(VisualizerStatus.IDLE)
-            emitDecayOnlyOrIdle()
+            emitIdleIfNoConsumers()
         } else {
             ensureWorkerState()
         }
     }
 
-    fun setConsumerActive(active: Boolean) {
-        val changed = isConsumerActive.getAndSet(active) != active
-        if (!changed) return
-        if (!active) {
+    fun setConsumerActive(consumer: VisualizerConsumer, active: Boolean) {
+        val before = consumerMask.get()
+        val after = consumerMask.updateAndGet { cur ->
+            if (active) cur or consumer.mask else cur and consumer.mask.inv()
+        }
+        if (before == after) return
+        if (after == 0) {
             mainRing.markStale()
             crossfadeRing.markStale()
             setStatus(if (isPlaying.get()) VisualizerStatus.PAUSED else VisualizerStatus.IDLE)
         }
         ensureWorkerState()
+    }
+
+    /** Convenience overload targeting the foreground Now Playing visualizer consumer. */
+    fun setConsumerActive(active: Boolean) {
+        setConsumerActive(VisualizerConsumer.FOREGROUND_VISUALIZER, active)
     }
 
     fun setPlaying(playing: Boolean) {
@@ -125,13 +184,13 @@ class AudioVisualizerEngine {
 
     fun setOffloadActive(offloaded: Boolean) {
         isOffloaded.set(offloaded)
-        if (offloaded && isConsumerActive.get() && isPlaying.get()) {
+        if (offloaded && hasActiveConsumer() && isPlaying.get()) {
             setStatus(VisualizerStatus.OFFLOADED)
         }
     }
 
     /**
-     * Adjusts which ExoPlayer deck dominates PCM analysis during dual-player crossfades.
+     * Blends primary and crossfade ExoPlayer decks during dual-player crossfades.
      * [weight] = 0f -> 100% main deck, 1f -> 100% crossfade deck.
      */
     fun setCrossfadeMix(weight: Float) {
@@ -147,41 +206,100 @@ class AudioVisualizerEngine {
     }
 
     fun stop() {
-        isConsumerActive.set(false)
+        consumerMask.set(0)
         isPlaying.set(false)
         workerJob?.cancel()
         workerJob = null
         processor.reset()
+        energyEnvelope = 0f
+        prevBass = 0f
+        beatPulse = 0f
         mainRing.clear()
         crossfadeRing.clear()
         _frame.value = VisualizerFrame.EMPTY
+        _features.value = MusicVisualFeatures.IDLE
         _status.value = VisualizerStatus.IDLE
     }
 
     private fun ensureWorkerState() {
-        val shouldProcessLive = isEnabled.get() && isConsumerActive.get() && isPlaying.get()
+        val anyConsumer = hasActiveConsumer()
+        val onlyBackground = consumerMask.get() == VisualizerConsumer.GLOBAL_BACKGROUND.mask
+        val shouldProcessLive = anyConsumer && isPlaying.get() && (isEnabled.get() || onlyBackground)
         if (shouldProcessLive) {
             if (workerJob?.isActive != true) {
                 startWorker()
             }
-        } else {
-            // Keep worker running only briefly if visible to smoothly decay bars to zero
-            if (isConsumerActive.get() && workerJob?.isActive != true && _frame.value.rms > 0.005f) {
-                startWorker()
-            } else if (!isConsumerActive.get()) {
-                workerJob?.cancel()
-                workerJob = null
-            }
+        } else if (anyConsumer && workerJob?.isActive != true && (_frame.value.rms > 0.005f || energyEnvelope > 0.005f)) {
+            startWorker()
+        } else if (!anyConsumer) {
+            workerJob?.cancel()
+            workerJob = null
+            energyEnvelope = 0f
+            beatPulse = 0f
+            _features.value = MusicVisualFeatures.IDLE
         }
     }
 
-    private fun emitDecayOnlyOrIdle() {
-        if (!isConsumerActive.get()) {
+    private fun emitIdleIfNoConsumers() {
+        if (!hasActiveConsumer()) {
             workerJob?.cancel()
             workerJob = null
             processor.reset()
             _frame.value = VisualizerFrame.EMPTY
+            _features.value = MusicVisualFeatures.IDLE
         }
+    }
+
+    private fun nextSlot(): Int {
+        slotIndex = slotIndex xor 1
+        return slotIndex
+    }
+
+    private fun publishFeatures(
+        magnitudes: FloatArray,
+        bandCount: Int,
+        rms: Float,
+        playing: Boolean,
+        timestampMs: Long
+    ) {
+        val n = bandCount.coerceIn(1, magnitudes.size)
+        val bassEnd = (n * 0.22f).toInt().coerceAtLeast(1)
+        val midEnd = (n * 0.65f).toInt().coerceAtLeast(bassEnd + 1).coerceAtMost(n)
+
+        var bassSum = 0f
+        for (i in 0 until bassEnd) bassSum += magnitudes[i]
+        val bass = (bassSum / bassEnd).coerceIn(0f, 1f)
+
+        var midSum = 0f
+        for (i in bassEnd until midEnd) midSum += magnitudes[i]
+        val mid = (midSum / (midEnd - bassEnd).coerceAtLeast(1)).coerceIn(0f, 1f)
+
+        var trebleSum = 0f
+        for (i in midEnd until n) trebleSum += magnitudes[i]
+        val treble = (trebleSum / (n - midEnd).coerceAtLeast(1)).coerceIn(0f, 1f)
+
+        val bassDelta = (bass - prevBass).coerceAtLeast(0f)
+        prevBass = bass
+        beatPulse = if (bassDelta > 0.08f) {
+            (beatPulse + bassDelta * 1.8f).coerceIn(0f, 1f)
+        } else {
+            (beatPulse * 0.82f).let { if (it < 0.005f) 0f else it }
+        }
+
+        val targetEnv = (bass * 0.48f + mid * 0.34f + treble * 0.18f).coerceIn(0f, 1f)
+        val envCoeff = if (targetEnv > energyEnvelope) 0.32f else 0.12f
+        energyEnvelope = (energyEnvelope + (targetEnv - energyEnvelope) * envCoeff).coerceIn(0f, 1f)
+
+        _features.value = MusicVisualFeatures(
+            bass = bass,
+            mid = mid,
+            treble = treble,
+            rms = rms,
+            beatPulse = beatPulse,
+            energyEnvelope = energyEnvelope,
+            isPlaying = playing,
+            timestampMs = timestampMs
+        )
     }
 
     private fun startWorker() {
@@ -189,53 +307,95 @@ class AudioVisualizerEngine {
         workerJob = scope.launch {
             while (isActive) {
                 val loopStartMs = System.currentTimeMillis()
-                val fps = targetFps.get().coerceIn(18, 50)
-                val intervalMs = (1000L / fps).coerceAtLeast(18L)
-                val bands = activeBandCount.get()
+                val curMask = consumerMask.get()
+                if (curMask == 0) break
 
-                val wantLive = isEnabled.get() && isConsumerActive.get() && isPlaying.get()
+                val onlyBackground = curMask == VisualizerConsumer.GLOBAL_BACKGROUND.mask
+                val baseFps = targetFps.get().coerceIn(18, 45)
+                val effectiveFps = if (onlyBackground) minOf(baseFps, 26) else baseFps
+                val intervalMs = (1000L / effectiveFps).coerceAtLeast(22L)
+
+                val bands = activeBandCount.get().coerceIn(8, MAX_BANDS)
+                if (bands != lastBandCount) {
+                    magSlots[0].fill(0f)
+                    magSlots[1].fill(0f)
+                    peakSlots[0].fill(0f)
+                    peakSlots[1].fill(0f)
+                    lastBandCount = bands
+                }
+
+                val slot = nextSlot()
+                val outMags = magSlots[slot]
+                val outPeaks = peakSlots[slot]
+                val outWave = waveSlots[slot]
+
+                val wantLive = isPlaying.get() && (isEnabled.get() || onlyBackground)
                 if (!wantLive) {
-                    val outMags = FloatArray(bands)
-                    val outPeaks = FloatArray(bands)
-                    val outWave = FloatArray(WAVEFORM_SIZE)
                     val anyRemaining = processor.decay(bands, outMags, outPeaks, outWave)
-                    val st = if (!isEnabled.get()) VisualizerStatus.IDLE else VisualizerStatus.PAUSED
+                    for (i in bands until MAX_BANDS) {
+                        outMags[i] = 0f
+                        outPeaks[i] = 0f
+                    }
+                    val st = if (!isEnabled.get() && !onlyBackground) VisualizerStatus.IDLE else VisualizerStatus.PAUSED
                     setStatus(st)
+                    val rmsVal = if (anyRemaining) (energyEnvelope * 0.6f) else 0f
                     _frame.value = VisualizerFrame(
                         magnitudes = outMags,
                         peaks = outPeaks,
                         waveform = outWave,
-                        rms = if (anyRemaining) 0.01f else 0f,
+                        rms = rmsVal,
                         status = st,
                         frameTimestampMs = loopStartMs
                     )
-                    if (!anyRemaining) break
+                    publishFeatures(outMags, bands, rmsVal, playing = false, timestampMs = loopStartMs)
+                    if (!anyRemaining && energyEnvelope < 0.005f) break
                 } else {
-                    val useCrossfade = crossfadeDeckActive.get() && crossfadeWeight >= 0.5f && crossfadeRing.hasRecentAudio(loopStartMs)
-                    val ring = if (useCrossfade) crossfadeRing else mainRing
+                    val hasMain = mainRing.hasRecentAudio(loopStartMs)
+                    val hasCross = crossfadeDeckActive.get() && crossfadeRing.hasRecentAudio(loopStartMs)
+                    val w = crossfadeWeight
 
-                    if (ring.hasRecentAudio(loopStartMs)) {
-                        val sampleRate = ring.copyLatestWindow(workWindow)
+                    if (hasMain || hasCross) {
+                        val sampleRate: Int = when {
+                            hasMain && hasCross && w > 0.02f -> {
+                                val srMain = mainRing.copyLatestWindow(workWindow)
+                                crossfadeRing.copyLatestWindow(crossfadeWorkWindow)
+                                val mainGain = 1f - w
+                                for (i in 0 until FFT_SIZE) {
+                                    workWindow[i] = (workWindow[i] * mainGain + crossfadeWorkWindow[i] * w).coerceIn(-1f, 1f)
+                                }
+                                srMain
+                            }
+                            hasCross && w >= 0.5f -> crossfadeRing.copyLatestWindow(workWindow)
+                            hasMain -> mainRing.copyLatestWindow(workWindow)
+                            else -> crossfadeRing.copyLatestWindow(workWindow)
+                        }
+
+                        // Pass pre-allocated ping-pong buffers (zero per-frame FloatArray allocations!)
                         val spectrum = processor.process(
                             monoSamples = workWindow,
                             sampleRateHz = sampleRate,
                             bandCount = bands,
-                            sensitivity = sensitivity
+                            sensitivity = sensitivity,
+                            outMagnitudes = outMags,
+                            outPeaks = outPeaks,
+                            outWaveform = outWave
                         )
+                        for (i in bands until MAX_BANDS) {
+                            outMags[i] = 0f
+                            outPeaks[i] = 0f
+                        }
                         val nextStatus = if (spectrum.hasEnergy) VisualizerStatus.ACTIVE else VisualizerStatus.WAITING_FOR_AUDIO
                         setStatus(nextStatus)
                         _frame.value = VisualizerFrame(
-                            magnitudes = spectrum.magnitudes,
-                            peaks = spectrum.peaks,
-                            waveform = spectrum.waveform,
+                            magnitudes = outMags,
+                            peaks = outPeaks,
+                            waveform = outWave,
                             rms = spectrum.rms,
                             status = nextStatus,
                             frameTimestampMs = loopStartMs
                         )
+                        publishFeatures(outMags, bands, spectrum.rms, playing = true, timestampMs = loopStartMs)
                     } else if (isOffloaded.get()) {
-                        val outMags = FloatArray(bands)
-                        val outPeaks = FloatArray(bands)
-                        val outWave = FloatArray(WAVEFORM_SIZE)
                         processor.decay(bands, outMags, outPeaks, outWave, factor = 0.85f)
                         setStatus(VisualizerStatus.OFFLOADED)
                         _frame.value = VisualizerFrame(
@@ -246,10 +406,8 @@ class AudioVisualizerEngine {
                             status = VisualizerStatus.OFFLOADED,
                             frameTimestampMs = loopStartMs
                         )
+                        publishFeatures(outMags, bands, 0f, playing = false, timestampMs = loopStartMs)
                     } else {
-                        val outMags = FloatArray(bands)
-                        val outPeaks = FloatArray(bands)
-                        val outWave = FloatArray(WAVEFORM_SIZE)
                         processor.decay(bands, outMags, outPeaks, outWave, factor = 0.86f)
                         setStatus(VisualizerStatus.WAITING_FOR_AUDIO)
                         _frame.value = VisualizerFrame(
@@ -260,11 +418,12 @@ class AudioVisualizerEngine {
                             status = VisualizerStatus.WAITING_FOR_AUDIO,
                             frameTimestampMs = loopStartMs
                         )
+                        publishFeatures(outMags, bands, 0f, playing = false, timestampMs = loopStartMs)
                     }
                 }
 
                 val elapsed = System.currentTimeMillis() - loopStartMs
-                val sleepMs = (intervalMs - elapsed).coerceAtLeast(4L)
+                val sleepMs = (intervalMs - elapsed).coerceAtLeast(8L)
                 delay(sleepMs)
             }
         }
@@ -340,7 +499,7 @@ class AudioVisualizerEngine {
             return when (enc) {
                 C.ENCODING_PCM_16BIT -> {
                     val lo = buf.get(pos).toInt() and 0xFF
-                    val hi = buf.get(pos + 1).toInt() // sign-extended
+                    val hi = buf.get(pos + 1).toInt()
                     ((hi shl 8) or lo).toFloat() / 32768f
                 }
                 C.ENCODING_PCM_FLOAT -> {
@@ -359,7 +518,7 @@ class AudioVisualizerEngine {
                 C.ENCODING_PCM_24BIT -> {
                     val b0 = buf.get(pos).toInt() and 0xFF
                     val b1 = buf.get(pos + 1).toInt() and 0xFF
-                    val b2 = buf.get(pos + 2).toInt() // sign-extended
+                    val b2 = buf.get(pos + 2).toInt()
                     val value = (b2 shl 16) or (b1 shl 8) or b0
                     value.toFloat() / 8_388_608f
                 }

@@ -4,6 +4,31 @@ import kotlin.math.roundToInt
 
 object NavigationLogic {
 
+    /**
+     * Single source of truth for PillNavigationBar horizontal slot measurements.
+     * Ensures indicator position, indicator width, drag progress, and touch targets
+     * share the exact same coordinate system with zero double-padding drift.
+     */
+    data class SlotGeometry(
+        val innerWidthPx: Float,
+        val itemCount: Int,
+        val slotWidthPx: Float
+    ) {
+        fun slotStartX(index: Int): Float = index * slotWidthPx
+        fun indicatorOffsetX(progress: Float): Float =
+            progress.coerceIn(0f, (itemCount - 1).coerceAtLeast(0).toFloat()) * slotWidthPx
+    }
+
+    fun computeSlotGeometry(innerWidthPx: Float, itemCount: Int): SlotGeometry {
+        val safeCount = itemCount.coerceAtLeast(1)
+        val safeWidth = innerWidthPx.coerceAtLeast(0f)
+        return SlotGeometry(
+            innerWidthPx = safeWidth,
+            itemCount = safeCount,
+            slotWidthPx = if (safeWidth > 0f) safeWidth / safeCount.toFloat() else 0f
+        )
+    }
+
     fun primaryItems(config: NavConfig): List<NavItemConfig> {
         val visible = config.items.filter { it.visibleInPrimary }.sortedBy { it.order }
         return if (visible.isNotEmpty()) {
@@ -78,8 +103,8 @@ object NavigationLogic {
     }
 
     /**
-     * Converts a continuous finger drag X coordinate within a navigation bar into
-     * a clamped float index for real-time pill indicator interpolation.
+     * Converts a continuous finger drag X coordinate within the bar's inner content width
+     * into a clamped float index for real-time pill indicator interpolation.
      */
     fun calculateDragProgress(
         pointerX: Float,
@@ -103,6 +128,47 @@ object NavigationLogic {
     fun elasticStretchFactor(fractionalProgress: Float): Float {
         val dist = kotlin.math.abs(fractionalProgress - fractionalProgress.roundToInt())
         return 1f + (dist * 0.42f).coerceIn(0f, 0.21f)
+    }
+
+    /**
+     * Pushes [next] onto [history] without duplicating the current top entry.
+     * Bounds history length so memory stays tiny during long listening sessions.
+     */
+    fun pushDestination(
+        history: List<NavDestinationId>,
+        current: NavDestinationId,
+        next: NavDestinationId,
+        maxDepth: Int = 24
+    ): List<NavDestinationId> {
+        if (current == next) return history
+        val trimmed = if (history.lastOrNull() == current) history else history + current
+        return if (trimmed.size > maxDepth) trimmed.takeLast(maxDepth) else trimmed
+    }
+
+    /**
+     * Pops the previous destination from [history], or falls back to [defaultDestination]
+     * if history is empty and the user is not currently on [defaultDestination].
+     * Returns null when the app is truly at its root destination so Android handles Back normally.
+     */
+    fun resolveBackTarget(
+        history: List<NavDestinationId>,
+        current: NavDestinationId,
+        defaultDestination: NavDestinationId
+    ): Pair<NavDestinationId, List<NavDestinationId>>? {
+        if (history.isNotEmpty()) {
+            val prev = history.last()
+            val remaining = history.dropLast(1)
+            return if (prev != current) {
+                prev to remaining
+            } else {
+                resolveBackTarget(remaining, current, defaultDestination)
+            }
+        }
+        return if (current != defaultDestination) {
+            defaultDestination to emptyList()
+        } else {
+            null
+        }
     }
 
     private fun normalizeOrders(config: NavConfig): NavConfig {

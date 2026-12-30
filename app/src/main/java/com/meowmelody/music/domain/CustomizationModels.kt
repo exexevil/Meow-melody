@@ -141,12 +141,56 @@ enum class PlayerLayoutStyle(val displayName: String) {
 }
 
 @Serializable
-enum class MiniPlayerStyle(val displayName: String) {
-    FLOATING_GLASS("Floating Glass"),
-    DOCKED_BAR("Docked Bar"),
-    COMPACT_PILL("Compact Pill"),
-    ARTWORK_STRIP("Artwork Strip")
+enum class FloatingButtonShape(val displayName: String) {
+    CIRCLE("Circle"),
+    SQUIRCLE("Soft Rounded"),
+    ROUNDED_SQUARE("Rounded Square")
 }
+
+@Serializable
+data class FloatingButtonSettings(
+    val enabled: Boolean = true,
+    val sizeDp: Float = 58f,
+    val shape: FloatingButtonShape = FloatingButtonShape.CIRCLE,
+    val showArtwork: Boolean = true,
+    val showProgressRing: Boolean = true,
+    val opacity: Float = 0.96f,
+    val borderIntensity: Float = 0.35f,
+    val glowIntensity: Float = 0.30f,
+    val hapticFeedback: Boolean = true,
+    /** Normalized [0f..1f] coordinates inside safe usable bounds; null means default lower-right above nav. */
+    val normalizedX: Float? = null,
+    val normalizedY: Float? = null
+)
+
+@Serializable
+enum class GlobalBackgroundStyle(val displayName: String) {
+    LIQUID_AURORA("Liquid Aurora"),
+    ATMOSPHERIC_FLOW("Atmospheric Flow"),
+    SOFT_RIBBONS("Soft Ribbons"),
+    NEBULA_PULSE("Nebula Pulse")
+}
+
+@Serializable
+enum class BackgroundColorSource(val displayName: String) {
+    ARTWORK_AND_ACCENT("Artwork + Accent"),
+    THEME_ACCENT("Theme Accent"),
+    ARTWORK_ONLY("Artwork Palette"),
+    AMBIENT_MONOCHROME("Ambient Dark")
+}
+
+@Serializable
+data class GlobalBackgroundSettings(
+    val enabled: Boolean = true,
+    val style: GlobalBackgroundStyle = GlobalBackgroundStyle.LIQUID_AURORA,
+    val intensity: Float = 0.55f,
+    val opacity: Float = 0.42f,
+    val colorSource: BackgroundColorSource = BackgroundColorSource.ARTWORK_AND_ACCENT,
+    val artworkColorAdaptation: Boolean = true,
+    val targetFps: Int = 26,
+    val lowPowerMode: Boolean = false,
+    val reducedMotion: Boolean = false
+)
 
 @Serializable
 enum class SeekBarStyle(val displayName: String) {
@@ -181,7 +225,7 @@ data class VisualizerSettings(
     val barCount: Int = 28,
     val sensitivity: Float = 1.0f,
     val heightDp: Float = 56f,
-    val targetFps: Int = 45,
+    val targetFps: Int = 36,
     val lowPowerMode: Boolean = false,
     val useAccentColor: Boolean = true
 )
@@ -189,8 +233,6 @@ data class VisualizerSettings(
 @Serializable
 data class PlayerSettings(
     val layoutStyle: PlayerLayoutStyle = PlayerLayoutStyle.GLASS,
-    val miniPlayerStyle: MiniPlayerStyle = MiniPlayerStyle.FLOATING_GLASS,
-    val showMiniPlayer: Boolean = true,
     val seekBarStyle: SeekBarStyle = SeekBarStyle.THICK_PILL,
     val artworkCornerRadiusDp: Float = 24f,
     val artworkScale: Float = 1.0f,
@@ -318,6 +360,8 @@ data class FullCustomizationState(
     val globalCornerRadiusDp: Float = 20f,
     val navConfig: NavConfig = NavConfig(),
     val playerSettings: PlayerSettings = PlayerSettings(),
+    val floatingButton: FloatingButtonSettings = FloatingButtonSettings(),
+    val globalBackground: GlobalBackgroundSettings = GlobalBackgroundSettings(),
     val layoutSettings: LayoutSettings = LayoutSettings(),
     val animationSettings: AnimationSettings = AnimationSettings(),
     val homeSections: List<HomeSectionConfig> = defaultHomeSections(),

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,16 +18,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,7 +45,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +78,8 @@ import com.meowmelody.music.navigation.PillNavigationBar
 import com.meowmelody.music.navigation.PillNavigationRail
 import com.meowmelody.music.ui.LibraryViewModel
 import com.meowmelody.music.ui.components.AddToPlaylistDialog
+import com.meowmelody.music.ui.components.FloatingMusicButton
+import com.meowmelody.music.ui.components.GlobalReactiveBackground
 import com.meowmelody.music.ui.components.MetadataEditDialog
 import com.meowmelody.music.ui.screens.AlbumsScreen
 import com.meowmelody.music.ui.screens.ArtistsScreen
@@ -81,7 +88,6 @@ import com.meowmelody.music.ui.screens.FavoritesScreen
 import com.meowmelody.music.ui.screens.FoldersScreen
 import com.meowmelody.music.ui.screens.GenresScreen
 import com.meowmelody.music.ui.screens.HomeScreen
-import com.meowmelody.music.ui.screens.MiniPlayerBar
 import com.meowmelody.music.ui.screens.MoreDirectoryScreen
 import com.meowmelody.music.ui.screens.NowPlayingScreen
 import com.meowmelody.music.ui.screens.PlaylistsScreen
@@ -141,6 +147,8 @@ private fun MeowMelodyRootApp(
     initialExternalAudioUri: Uri?
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
 
     val performanceProfile = remember(customization.performanceMode) {
@@ -170,7 +178,7 @@ private fun MeowMelodyRootApp(
         }
     }
 
-    // Lifecycle-aware, background-computed library state (zero main-thread grouping!)
+    // Lifecycle-aware, background-computed library state with strict invalidation boundaries
     val library by libraryViewModel.libraryState.collectAsStateWithLifecycle()
     val playlists by libraryViewModel.playlistsState.collectAsStateWithLifecycle()
     val excludedFolders by libraryViewModel.excludedFoldersState.collectAsStateWithLifecycle()
@@ -184,7 +192,7 @@ private fun MeowMelodyRootApp(
     val songSort by container.preferences.songSortFlow.collectAsStateWithLifecycle(initialValue = SortOrder())
     val scanState by container.scanner.scanState.collectAsStateWithLifecycle()
 
-    // ONLY collect low-frequency metadata state at root! High-frequency progress ticks stay localized inside MiniPlayerBar & NowPlayingScreen.
+    // Collect ONLY low-frequency metadata at root; high-frequency progress stays inside FloatingMusicButtonProgressRing & NowPlayingScreen.
     val playbackMeta by container.playbackController.metadataState.collectAsStateWithLifecycle()
     val audioHwState by container.audioEffectsManager.hardwareState.collectAsStateWithLifecycle()
 
@@ -192,7 +200,7 @@ private fun MeowMelodyRootApp(
         eqProfiles.firstOrNull { it.id == activeEqId } ?: eqProfiles.firstOrNull() ?: EqualizerProfile()
     }
 
-    // Keep PlaybackController catalog synced whenever tracks list changes
+    // Keep PlaybackController catalog synced whenever visible tracks change
     LaunchedEffect(library.allTracks) {
         container.playbackController.updateTrackCatalog(library.allTracks)
     }
@@ -229,7 +237,7 @@ private fun MeowMelodyRootApp(
         currentLyrics = if (t != null) container.lyricsRepository.loadLyricsForTrack(t) else null
     }
 
-    // Navigation & Modal UI State (restored from SavedStateHandle)
+    // Navigation & Explicit Back-Stack UI State (restored from SavedStateHandle)
     val primaryItems = remember(customization.navConfig.items) {
         NavigationLogic.primaryItems(customization.navConfig)
     }
@@ -238,6 +246,7 @@ private fun MeowMelodyRootApp(
             ?.let { name -> runCatching { NavDestinationId.valueOf(name) }.getOrNull() }
         mutableStateOf(restored ?: customization.navConfig.defaultDestination)
     }
+    var navHistory by remember { mutableStateOf<List<NavDestinationId>>(emptyList()) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var showNavEditor by remember { mutableStateOf(false) }
@@ -252,11 +261,47 @@ private fun MeowMelodyRootApp(
         pageCount = { primaryItems.size }
     )
 
-    // Keep activeDestination aligned with pager swipe and persist for process recreation
+    // Keep activeDestination + navHistory aligned with pager swipes
     LaunchedEffect(pagerState.currentPage, primaryItems) {
         primaryItems.getOrNull(pagerState.currentPage)?.let { item ->
-            activeDestination = item.id
-            libraryViewModel.recordActiveDestination(item.id)
+            if (item.id != activeDestination) {
+                navHistory = NavigationLogic.pushDestination(navHistory, activeDestination, item.id)
+                activeDestination = item.id
+                libraryViewModel.recordActiveDestination(item.id)
+            }
+        }
+    }
+
+    // Explicit priority Android Back stack (enables Predictive Back at true root)
+    val backTarget = remember(navHistory, activeDestination, customization.navConfig.defaultDestination) {
+        NavigationLogic.resolveBackTarget(navHistory, activeDestination, customization.navConfig.defaultDestination)
+    }
+    val hasInternalBackDestination = trackForPlaylist != null ||
+        trackForMetadata != null ||
+        showMoreSheet ||
+        showNowPlaying ||
+        showNavEditor ||
+        showEqualizer ||
+        backTarget != null
+
+    BackHandler(enabled = hasInternalBackDestination) {
+        when {
+            trackForPlaylist != null -> trackForPlaylist = null
+            trackForMetadata != null -> trackForMetadata = null
+            showMoreSheet -> showMoreSheet = false
+            showNowPlaying -> showNowPlaying = false
+            showNavEditor -> showNavEditor = false
+            showEqualizer -> showEqualizer = false
+            backTarget != null -> {
+                val (prevDest, remainingHistory) = backTarget
+                navHistory = remainingHistory
+                activeDestination = prevDest
+                libraryViewModel.recordActiveDestination(prevDest)
+                val idx = primaryItems.indexOfFirst { it.id == prevDest }
+                if (idx >= 0) {
+                    scope.launch { pagerState.animateScrollToPage(idx) }
+                }
+            }
         }
     }
 
@@ -341,13 +386,16 @@ private fun MeowMelodyRootApp(
         }
     }
 
-    val navigateTo: (NavDestinationId) -> Unit = remember(primaryItems, scope, pagerState) {
+    val navigateTo: (NavDestinationId) -> Unit = remember(primaryItems, scope, pagerState, activeDestination, navHistory) {
         { dest ->
             when (dest) {
                 NavDestinationId.EQUALIZER -> showEqualizer = true
                 else -> {
-                    activeDestination = dest
-                    libraryViewModel.recordActiveDestination(dest)
+                    if (dest != activeDestination) {
+                        navHistory = NavigationLogic.pushDestination(navHistory, activeDestination, dest)
+                        activeDestination = dest
+                        libraryViewModel.recordActiveDestination(dest)
+                    }
                     val idx = primaryItems.indexOfFirst { it.id == dest }
                     if (idx >= 0) {
                         scope.launch { pagerState.animateScrollToPage(idx) }
@@ -390,9 +438,11 @@ private fun MeowMelodyRootApp(
                 onOpenAlbum = { album -> container.playbackController.playTracks(album.tracks, 0, false) }
             )
             NavDestinationId.SONGS -> SongsScreen(
-                tracks = library.allTracks,
+                tracks = library.visibleTracks,
                 currentTrackId = playbackMeta.currentTrack?.id,
                 sortOrder = songSort,
+                savedScrollTrackId = libraryViewModel.savedSongsScrollTrackId(),
+                onSaveScrollTrackId = { trackId -> libraryViewModel.recordSongsScrollTrackId(trackId) },
                 onChangeSort = { sort -> scope.launch { container.preferences.saveSongSort(sort) } },
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
@@ -627,75 +677,81 @@ private fun MeowMelodyRootApp(
         }
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWideScreen = maxWidth >= 700.dp || customization.navConfig.placement == NavPlacement.SIDE_RAIL
-            val showTopNav = !isWideScreen && customization.navConfig.placement == NavPlacement.TOP_HORIZONTAL
-            val inPrimary = primaryItems.any { it.id == activeDestination }
+    // Root container with SINGLE shared GlobalReactiveBackground rendered behind all app screens
+    Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            GlobalReactiveBackground(
+                artworkUri = playbackMeta.currentTrack?.artworkUri,
+                visualizerEngine = container.visualizerEngine,
+                settings = customization.globalBackground,
+                performanceProfile = performanceProfile,
+                globalReducedMotion = customization.animationSettings.reducedMotion,
+                onConsumerDemandChanged = { active ->
+                    container.playbackController.setGlobalBackgroundConsumerActive(active)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
 
-            Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                if (isWideScreen) {
-                    PillNavigationRail(
-                        config = customization.navConfig,
-                        selectedDestination = activeDestination,
-                        onSelectDestination = navigateTo,
-                        onOpenMore = { showMoreSheet = true }
-                    )
-                }
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isWideScreen = maxWidth >= 700.dp || customization.navConfig.placement == NavPlacement.SIDE_RAIL
+                val showTopNav = !isWideScreen && customization.navConfig.placement == NavPlacement.TOP_HORIZONTAL
+                val inPrimary = primaryItems.any { it.id == activeDestination }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (showTopNav) {
-                            PillNavigationBar(
-                                config = customization.navConfig,
-                                selectedDestination = activeDestination,
-                                onSelectDestination = navigateTo,
-                                onOpenMore = { showMoreSheet = true },
-                                pagerPositionOverride = if (inPrimary) {
-                                    pagerState.currentPage + pagerState.currentPageOffsetFraction
-                                } else null,
-                                animationsEnabled = customization.animationSettings.enabled && !customization.animationSettings.reducedMotion,
-                                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
-                            )
-                        }
+                val systemBars = WindowInsets.systemBars
+                val containerWidthPx = with(density) { maxWidth.toPx() }
+                val containerHeightPx = with(density) { maxHeight.toPx() }
+                val insetLeftPx = systemBars.getLeft(density, layoutDirection).toFloat() +
+                    if (isWideScreen) with(density) { 86.dp.toPx() } else 0f
+                val insetRightPx = systemBars.getRight(density, layoutDirection).toFloat()
+                val insetTopPx = systemBars.getTop(density).toFloat() +
+                    if (showTopNav) with(density) { (customization.navConfig.heightDp + 24f).dp.toPx() } else 0f
+                val insetBottomPx = systemBars.getBottom(density).toFloat() +
+                    if (!isWideScreen && !showTopNav) with(density) { (customization.navConfig.heightDp + 20f).dp.toPx() } else 0f
 
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            if (inPrimary) {
-                                HorizontalPager(
-                                    state = pagerState,
-                                    beyondViewportPageCount = 1,
-                                    userScrollEnabled = customization.navConfig.swipeNavigationEnabled,
-                                    modifier = Modifier.fillMaxSize()
-                                ) { page ->
-                                    val dest = primaryItems.getOrNull(page)?.id ?: NavDestinationId.HOME
-                                    renderDestination(dest)
-                                }
-                            } else {
-                                renderDestination(activeDestination)
-                            }
-                        }
+                Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                    if (isWideScreen) {
+                        PillNavigationRail(
+                            config = customization.navConfig,
+                            selectedDestination = activeDestination,
+                            onSelectDestination = navigateTo,
+                            onOpenMore = { showMoreSheet = true }
+                        )
                     }
 
-                    // Bottom Overlay: Persistent Mini-Player + Finger-Following Pill Navigation Bar
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(bottom = if (customization.navConfig.placement == NavPlacement.BOTTOM) 0.dp else 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (customization.playerSettings.showMiniPlayer && playbackMeta.currentTrack != null) {
-                            MiniPlayerBar(
-                                metadataState = playbackMeta,
-                                progressFlow = container.playbackController.progressState,
-                                onExpand = { showNowPlaying = true },
-                                onPlayPause = { container.playbackController.togglePlayPause() },
-                                onNext = { container.playbackController.next() },
-                                onPrevious = { container.playbackController.previous() }
-                            )
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (showTopNav) {
+                                PillNavigationBar(
+                                    config = customization.navConfig,
+                                    selectedDestination = activeDestination,
+                                    onSelectDestination = navigateTo,
+                                    onOpenMore = { showMoreSheet = true },
+                                    pagerPositionOverride = if (inPrimary) {
+                                        pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                    } else null,
+                                    animationsEnabled = customization.animationSettings.enabled && !customization.animationSettings.reducedMotion,
+                                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                                )
+                            }
+
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                if (inPrimary) {
+                                    HorizontalPager(
+                                        state = pagerState,
+                                        beyondViewportPageCount = 1,
+                                        userScrollEnabled = customization.navConfig.swipeNavigationEnabled,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) { page ->
+                                        val dest = primaryItems.getOrNull(page)?.id ?: NavDestinationId.HOME
+                                        renderDestination(dest)
+                                    }
+                                } else {
+                                    renderDestination(activeDestination)
+                                }
+                            }
                         }
 
+                        // Bottom Overlay: Finger-Following Pill Navigation Bar only (mini-player completely removed)
                         if (!isWideScreen && !showTopNav) {
                             PillNavigationBar(
                                 config = customization.navConfig,
@@ -705,192 +761,237 @@ private fun MeowMelodyRootApp(
                                 pagerPositionOverride = if (inPrimary && customization.navConfig.swipeNavigationEnabled) {
                                     pagerState.currentPage + pagerState.currentPageOffsetFraction
                                 } else null,
-                                animationsEnabled = customization.animationSettings.enabled && !customization.animationSettings.reducedMotion
+                                animationsEnabled = customization.animationSettings.enabled && !customization.animationSettings.reducedMotion,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(bottom = if (customization.navConfig.placement == NavPlacement.BOTTOM) 0.dp else 10.dp)
                             )
                         }
                     }
                 }
+
+                // Compact freely draggable Floating Music Button (single global replacement for the old mini-player)
+                if (playbackMeta.currentTrack != null && !showNowPlaying && customization.floatingButton.enabled) {
+                    FloatingMusicButton(
+                        metadataState = playbackMeta,
+                        progressFlow = if (customization.floatingButton.showProgressRing) container.playbackController.progressState else null,
+                        settings = customization.floatingButton,
+                        containerWidthPx = containerWidthPx,
+                        containerHeightPx = containerHeightPx,
+                        insetLeftPx = insetLeftPx,
+                        insetRightPx = insetRightPx,
+                        insetTopPx = insetTopPx,
+                        insetBottomPx = insetBottomPx,
+                        onOpenNowPlaying = { showNowPlaying = true },
+                        onPersistPosition = { normX, normY ->
+                            scope.launch {
+                                container.preferences.updateCustomization { cur ->
+                                    cur.copy(
+                                        floatingButton = cur.floatingButton.copy(
+                                            normalizedX = normX,
+                                            normalizedY = normY
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
             }
-        }
 
-        // Full-Screen Now Playing Sheet
-        AnimatedVisibility(
-            visible = showNowPlaying && playbackMeta.currentTrack != null,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut()
-        ) {
-            NowPlayingScreen(
-                metadataState = playbackMeta,
-                progressFlow = container.playbackController.progressState,
-                lyrics = currentLyrics,
-                visualizerEngine = container.visualizerEngine,
-                performanceProfile = performanceProfile,
-                onSetVisualizerActive = { active -> container.playbackController.setVisualizerActive(active) },
-                onCollapse = { showNowPlaying = false },
-                onPlayPause = { container.playbackController.togglePlayPause() },
-                onNext = { container.playbackController.next() },
-                onPrevious = { container.playbackController.previous() },
-                onSeek = { container.playbackController.seekTo(it) },
-                onToggleShuffle = { container.playbackController.toggleShuffle() },
-                onCycleRepeat = { container.playbackController.cycleRepeatMode() },
-                onToggleFavorite = toggleFavorite,
-                onRateTrack = { track, rating ->
-                    scope.launch(Dispatchers.IO) {
-                        val dao = container.database.trackDao()
-                        val cur = dao.getUserMeta(track.id) ?: TrackUserMetaEntity(trackId = track.id)
-                        dao.upsertUserMeta(cur.copy(rating = rating))
-                    }
-                },
-                onOpenQueue = {
-                    showNowPlaying = false
-                    navigateTo(NavDestinationId.QUEUE)
-                },
-                onOpenEqualizer = {
-                    showNowPlaying = false
-                    showEqualizer = true
-                },
-                onEditMetadata = { trackForMetadata = it },
-                onSaveLyrics = { trackId, text, offset ->
-                    scope.launch {
-                        currentLyrics = container.lyricsRepository.saveManualLyrics(trackId, text, offset)
-                    }
-                },
-                onAdjustLyricsOffset = { trackId, delta ->
-                    scope.launch {
-                        val nextOffset = (currentLyrics?.offsetMs ?: 0L) + delta
-                        container.lyricsRepository.updateOffset(trackId, nextOffset)
-                        currentLyrics = currentLyrics?.copy(offsetMs = nextOffset)
-                    }
-                },
-                onImportLyrics = { importLyricsLauncher.launch(arrayOf("text/*", "*/*")) },
-                onAddBookmark = { trackId, posMs, label ->
-                    scope.launch(Dispatchers.IO) {
-                        container.database.extrasDao().insertBookmark(
-                            BookmarkEntity(trackId = trackId, positionMs = posMs, label = label, createdAtMs = System.currentTimeMillis())
-                        )
-                        statusMessage = "Bookmark added"
-                    }
-                },
-                onSetSleepDuration = { container.playbackController.setSleepTimerDuration(it) },
-                onSetSleepEndOfTrack = { container.playbackController.setSleepTimerEndOfTrack() },
-                onSetSleepTrackCount = { container.playbackController.setSleepTimerTrackCount(it) },
-                onCancelSleepTimer = { container.playbackController.cancelSleepTimer() }
-            )
-        }
-
-        // Full-Screen Navigation Editor
-        AnimatedVisibility(
-            visible = showNavEditor,
-            enter = slideInVertically { it / 2 } + fadeIn(),
-            exit = slideOutVertically { it / 2 } + fadeOut()
-        ) {
-            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
-                NavigationEditorScreen(
-                    config = customization.navConfig,
-                    onUpdateConfig = { transform -> scope.launch { container.preferences.updateNavConfig(transform) } },
-                    onBack = { showNavEditor = false }
-                )
-            }
-        }
-
-        // Full-Screen Equalizer
-        AnimatedVisibility(
-            visible = showEqualizer,
-            enter = slideInVertically { it / 2 } + fadeIn(),
-            exit = slideOutVertically { it / 2 } + fadeOut()
-        ) {
-            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
-                EqualizerScreen(
-                    hardwareState = audioHwState,
-                    profiles = eqProfiles,
-                    activeProfile = activeEqProfile,
-                    playbackPrefs = customization.playbackPrefs,
-                    onSelectPreset = { preset ->
-                        scope.launch {
-                            container.preferences.setActiveEqProfileId(preset.id)
-                            container.audioEffectsManager.applyProfile(preset)
+            // Full-Screen Now Playing Sheet
+            AnimatedVisibility(
+                visible = showNowPlaying && playbackMeta.currentTrack != null,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut()
+            ) {
+                NowPlayingScreen(
+                    metadataState = playbackMeta,
+                    progressFlow = container.playbackController.progressState,
+                    lyrics = currentLyrics,
+                    visualizerEngine = container.visualizerEngine,
+                    performanceProfile = performanceProfile,
+                    onSetVisualizerActive = { active -> container.playbackController.setVisualizerActive(active) },
+                    onCollapse = { showNowPlaying = false },
+                    onPlayPause = { container.playbackController.togglePlayPause() },
+                    onNext = { container.playbackController.next() },
+                    onPrevious = { container.playbackController.previous() },
+                    onSeek = { container.playbackController.seekTo(it) },
+                    onToggleShuffle = { container.playbackController.toggleShuffle() },
+                    onCycleRepeat = { container.playbackController.cycleRepeatMode() },
+                    onToggleFavorite = toggleFavorite,
+                    onRateTrack = { track, rating ->
+                        scope.launch(Dispatchers.IO) {
+                            val dao = container.database.trackDao()
+                            val cur = dao.getUserMeta(track.id) ?: TrackUserMetaEntity(trackId = track.id)
+                            dao.upsertUserMeta(cur.copy(rating = rating))
                         }
                     },
-                    onUpdateActiveProfile = { updated ->
+                    onOpenQueue = {
+                        showNowPlaying = false
+                        navigateTo(NavDestinationId.QUEUE)
+                    },
+                    onOpenEqualizer = {
+                        showNowPlaying = false
+                        showEqualizer = true
+                    },
+                    onEditMetadata = { trackForMetadata = it },
+                    onSaveLyrics = { trackId, text, offset ->
                         scope.launch {
-                            val nextList = eqProfiles.map { if (it.id == updated.id) updated else it }
-                            container.preferences.saveEqualizerProfiles(nextList)
-                            container.audioEffectsManager.applyProfile(updated)
+                            currentLyrics = container.lyricsRepository.saveManualLyrics(trackId, text, offset)
                         }
                     },
-                    onUpdatePlaybackPrefs = { prefs ->
+                    onAdjustLyricsOffset = { trackId, delta ->
                         scope.launch {
-                            container.preferences.updateCustomization { it.copy(playbackPrefs = prefs) }
-                            container.playbackController.setPlaybackSpeed(prefs.playbackSpeed, prefs.preservePitch)
+                            val nextOffset = (currentLyrics?.offsetMs ?: 0L) + delta
+                            container.lyricsRepository.updateOffset(trackId, nextOffset)
+                            currentLyrics = currentLyrics?.copy(offsetMs = nextOffset)
                         }
                     },
-                    onBack = { showEqualizer = false }
-                )
-            }
-        }
-
-        if (showMoreSheet) {
-            ModalBottomSheet(onDismissRequest = { showMoreSheet = false }) {
-                MoreDirectoryScreen(
-                    navConfig = customization.navConfig,
-                    onSelectDestination = navigateTo,
-                    onOpenNavEditor = {
-                        showMoreSheet = false
-                        showNavEditor = true
-                    }
-                )
-            }
-        }
-
-        trackForPlaylist?.let { target ->
-            AddToPlaylistDialog(
-                trackTitle = target.title,
-                playlists = playlists,
-                onSelectPlaylist = { playlistId ->
-                    scope.launch(Dispatchers.IO) {
-                        val dao = container.database.playlistDao()
-                        val existing = dao.getEntries(playlistId).map { it.trackId }
-                        dao.replacePlaylistTracks(playlistId, existing + target.id, System.currentTimeMillis())
-                        statusMessage = "Added \"${target.title}\" to playlist"
-                    }
-                    trackForPlaylist = null
-                },
-                onCreatePlaylist = { name ->
-                    scope.launch(Dispatchers.IO) {
-                        val now = System.currentTimeMillis()
-                        val newId = container.database.playlistDao().insertPlaylist(
-                            PlaylistEntity(name = name, createdAtMs = now, updatedAtMs = now)
-                        )
-                        container.database.playlistDao().replacePlaylistTracks(newId, listOf(target.id), now)
-                    }
-                },
-                onDismiss = { trackForPlaylist = null }
-            )
-        }
-
-        trackForMetadata?.let { target ->
-            MetadataEditDialog(
-                track = target,
-                onSave = { title, artist, album, genre, year, tags, notes ->
-                    scope.launch {
-                        val res = container.metadataEditor.updateMetadata(
-                            MetadataEditRequest(
-                                trackId = target.id,
-                                contentUri = target.contentUri,
-                                title = title,
-                                artist = artist,
-                                album = album,
-                                genre = genre,
-                                year = year,
-                                personalTags = tags,
-                                notes = notes
+                    onImportLyrics = { importLyricsLauncher.launch(arrayOf("text/*", "*/*")) },
+                    onAddBookmark = { trackId, posMs, label ->
+                        scope.launch(Dispatchers.IO) {
+                            container.database.extrasDao().insertBookmark(
+                                BookmarkEntity(trackId = trackId, positionMs = posMs, label = label, createdAtMs = System.currentTimeMillis())
                             )
-                        )
-                        statusMessage = res.message
-                    }
-                },
-                onDismiss = { trackForMetadata = null }
-            )
+                            statusMessage = "Bookmark added"
+                        }
+                    },
+                    onSetSleepDuration = { container.playbackController.setSleepTimerDuration(it) },
+                    onSetSleepEndOfTrack = { container.playbackController.setSleepTimerEndOfTrack() },
+                    onSetSleepTrackCount = { container.playbackController.setSleepTimerTrackCount(it) },
+                    onCancelSleepTimer = { container.playbackController.cancelSleepTimer() }
+                )
+            }
+
+            // Full-Screen Navigation Editor
+            AnimatedVisibility(
+                visible = showNavEditor,
+                enter = slideInVertically { it / 2 } + fadeIn(),
+                exit = slideOutVertically { it / 2 } + fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.25f))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    NavigationEditorScreen(
+                        config = customization.navConfig,
+                        onUpdateConfig = { transform -> scope.launch { container.preferences.updateNavConfig(transform) } },
+                        onBack = { showNavEditor = false }
+                    )
+                }
+            }
+
+            // Full-Screen Equalizer
+            AnimatedVisibility(
+                visible = showEqualizer,
+                enter = slideInVertically { it / 2 } + fadeIn(),
+                exit = slideOutVertically { it / 2 } + fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.25f))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    EqualizerScreen(
+                        hardwareState = audioHwState,
+                        profiles = eqProfiles,
+                        activeProfile = activeEqProfile,
+                        playbackPrefs = customization.playbackPrefs,
+                        onSelectPreset = { preset ->
+                            scope.launch {
+                                container.preferences.setActiveEqProfileId(preset.id)
+                                container.audioEffectsManager.applyProfile(preset)
+                            }
+                        },
+                        onUpdateActiveProfile = { updated ->
+                            scope.launch {
+                                val nextList = eqProfiles.map { if (it.id == updated.id) updated else it }
+                                container.preferences.saveEqualizerProfiles(nextList)
+                                container.audioEffectsManager.applyProfile(updated)
+                            }
+                        },
+                        onUpdatePlaybackPrefs = { prefs ->
+                            scope.launch {
+                                container.preferences.updateCustomization { it.copy(playbackPrefs = prefs) }
+                                container.playbackController.setPlaybackSpeed(prefs.playbackSpeed, prefs.preservePitch)
+                            }
+                        },
+                        onBack = { showEqualizer = false }
+                    )
+                }
+            }
+
+            if (showMoreSheet) {
+                ModalBottomSheet(onDismissRequest = { showMoreSheet = false }) {
+                    MoreDirectoryScreen(
+                        navConfig = customization.navConfig,
+                        onSelectDestination = navigateTo,
+                        onOpenNavEditor = {
+                            showMoreSheet = false
+                            showNavEditor = true
+                        }
+                    )
+                }
+            }
+
+            trackForPlaylist?.let { target ->
+                AddToPlaylistDialog(
+                    trackTitle = target.title,
+                    playlists = playlists,
+                    onSelectPlaylist = { playlistId ->
+                        scope.launch(Dispatchers.IO) {
+                            val dao = container.database.playlistDao()
+                            val existing = dao.getEntries(playlistId).map { it.trackId }
+                            dao.replacePlaylistTracks(playlistId, existing + target.id, System.currentTimeMillis())
+                            statusMessage = "Added \"${target.title}\" to playlist"
+                        }
+                        trackForPlaylist = null
+                    },
+                    onCreatePlaylist = { name ->
+                        scope.launch(Dispatchers.IO) {
+                            val now = System.currentTimeMillis()
+                            val newId = container.database.playlistDao().insertPlaylist(
+                                PlaylistEntity(name = name, createdAtMs = now, updatedAtMs = now)
+                            )
+                            container.database.playlistDao().replacePlaylistTracks(newId, listOf(target.id), now)
+                        }
+                    },
+                    onDismiss = { trackForPlaylist = null }
+                )
+            }
+
+            trackForMetadata?.let { target ->
+                MetadataEditDialog(
+                    track = target,
+                    onSave = { title, artist, album, genre, year, tags, notes ->
+                        scope.launch {
+                            val res = container.metadataEditor.updateMetadata(
+                                MetadataEditRequest(
+                                    trackId = target.id,
+                                    contentUri = target.contentUri,
+                                    title = title,
+                                    artist = artist,
+                                    album = album,
+                                    genre = genre,
+                                    year = year,
+                                    personalTags = tags,
+                                    notes = notes
+                                )
+                            )
+                            statusMessage = res.message
+                        }
+                    },
+                    onDismiss = { trackForMetadata = null }
+                )
+            }
         }
     }
 }

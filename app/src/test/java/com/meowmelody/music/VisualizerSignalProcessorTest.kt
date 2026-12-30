@@ -114,4 +114,26 @@ class VisualizerSignalProcessorTest {
         assertFalse(afterReset.hasEnergy)
         assertTrue(afterReset.magnitudes.all { it == 0f })
     }
+
+    @Test
+    fun pingPongOversizedBuffersPopulateLeadingBandsSafely() {
+        val processor = VisualizerSignalProcessor(fftSize = 1024, maxBands = 64, waveformSize = 64)
+        val tone = FloatArray(1024) { i -> (0.75 * sin(2.0 * PI * 440.0 * i / 44_100.0)).toFloat() }
+        val mags = FloatArray(64)
+        val peaks = FloatArray(64)
+        val wave = FloatArray(64)
+
+        val result = processor.process(
+            monoSamples = tone,
+            sampleRateHz = 44_100,
+            bandCount = 24,
+            sensitivity = 1.0f,
+            outMagnitudes = mags,
+            outPeaks = peaks,
+            outWaveform = wave
+        )
+        assertTrue(result.hasEnergy)
+        assertTrue(mags.slice(0 until 24).any { it > 0.1f })
+        assertTrue(peaks.slice(0 until 24).any { it > 0.1f })
+    }
 }

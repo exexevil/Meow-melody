@@ -3,9 +3,9 @@ package com.meowmelody.music.navigation
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -36,8 +36,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,18 +73,20 @@ import com.meowmelody.music.domain.NavigationLogic
 import com.meowmelody.music.domain.PillIndicatorStyle
 import com.meowmelody.music.domain.PillStyle
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Crown-jewel Finger-Following Pill Navigation Bar.
+ * Re-engineered Finger-Following Pill Navigation Bar.
  *
- * Key behavior:
- * - Tracks continuous horizontal finger drag via pointerInput(detectHorizontalDragGestures).
- * - Interpolates active pill indicator position smoothly frame-by-frame with zero lag.
- * - Also syncs directly with HorizontalPager offset (pagerPosition) when swiping pages.
- * - Elastic capsule stretch option while transitioning between destinations.
- * - Smooth snap-back if gesture is cancelled, haptic tick on destination commit.
- * - Supports all 10 PillStyle presets, custom colors, borders, sizing, labels, and transparency.
+ * Key fixes over previous version:
+ * - Single shared [NavigationLogic.SlotGeometry] computed strictly from the inner content width
+ *   AFTER horizontal padding (fixes the old double-12dp subtraction & indicator misalignment).
+ * - Direct [mutableFloatStateOf] updates during active horizontal drag — ZERO coroutine launches
+ *   per drag pixel and zero animation lag fighting the finger.
+ * - Indicator position & elastic stretch are read exclusively inside placement/graphicsLayer
+ *   lambdas so the entire bar doesn't recompose on every frame.
+ * - Syncs accurately with HorizontalPager progress, item count changes, reordering, and hides.
  */
 @Composable
 fun PillNavigationBar(
@@ -104,16 +108,19 @@ fun PillNavigationBar(
         }
     }
 
-    val selectedIndex = allSlots.indexOfFirst { it.id == selectedDestination }.coerceAtLeast(0)
+    val maxSlotIndex = (allSlots.size - 1).coerceAtLeast(0)
+    val selectedIndex = allSlots.indexOfFirst { it.id == selectedDestination }.coerceIn(0, maxSlotIndex)
     val accent = LocalMeowAccent.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
-    val indicatorProgress = remember { Animatable(selectedIndex.toFloat()) }
+    // Single Animatable used ONLY for smooth settle transitions; active drag writes directly to dragPos!
+    val settleAnim = remember { Animatable(selectedIndex.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
-    var barWidthPx by remember { mutableFloatStateOf(0f) }
-    var lastHapticIndex by remember { mutableStateOf(selectedIndex) }
+    var dragPos by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
+    var innerWidthPx by remember { mutableFloatStateOf(0f) }
+    var lastHapticIndex by remember { mutableIntStateOf(selectedIndex) }
 
     val animSpec: AnimationSpec<Float> = remember(config.animationCurve, config.animationSpeedMs, animationsEnabled) {
         if (!animationsEnabled) {
@@ -121,11 +128,11 @@ fun PillNavigationBar(
         } else {
             when (config.animationCurve) {
                 NavAnimationCurve.SPRING_FLUID -> spring(
-                    dampingRatio = 0.72f,
+                    dampingRatio = 0.76f,
                     stiffness = Spring.StiffnessMediumLow
                 )
                 NavAnimationCurve.SPRING_SNAPPY -> spring(
-                    dampingRatio = 0.85f,
+                    dampingRatio = 0.88f,
                     stiffness = Spring.StiffnessMedium
                 )
                 NavAnimationCurve.EASE_OUT -> tween(
@@ -140,18 +147,37 @@ fun PillNavigationBar(
         }
     }
 
-    // Sync indicator to HorizontalPager continuous progress when user swipes pages
-    LaunchedEffect(pagerPositionOverride, isDragging) {
-        if (!isDragging && pagerPositionOverride != null) {
-            val clamped = pagerPositionOverride.coerceIn(0f, (allSlots.size - 1).toFloat())
-            indicatorProgress.snapTo(clamped)
+    val latestPagerOverride by androidx.compose.runtime.rememberUpdatedState(pagerPositionOverride)
+
+    // Current visual float position read inside layout/graphicsLayer lambdas
+    val currentVisualPos: () -> Float = {
+        val pagerOverride = latestPagerOverride
+        when {
+            isDragging -> dragPos
+            pagerOverride != null -> pagerOverride.coerceIn(0f, maxSlotIndex.toFloat())
+            else -> settleAnim.value.coerceIn(0f, maxSlotIndex.toFloat())
         }
     }
 
-    // Animate indicator when selection changes via tap or external navigation
-    LaunchedEffect(selectedIndex, isDragging) {
-        if (!isDragging && pagerPositionOverride == null) {
-            indicatorProgress.animateTo(selectedIndex.toFloat(), animSpec)
+    // Active discrete slot for color tint changes (derived so recomposition only triggers when slot changes)
+    val highlightedIndex by remember(allSlots.size) {
+        derivedStateOf {
+            NavigationLogic.resolveDropIndex(currentVisualPos(), allSlots.size)
+        }
+    }
+
+    // Animate settleAnim smoothly when selection changes externally (tap, back nav, or slot reorder)
+    LaunchedEffect(selectedIndex, allSlots.size) {
+        if (!isDragging && latestPagerOverride == null) {
+            settleAnim.animateTo(selectedIndex.toFloat(), animSpec)
+        }
+    }
+
+    // Keep settleAnim anchored when pager drives position so releasing a drag snaps smoothly
+    LaunchedEffect(pagerPositionOverride, isDragging) {
+        if (!isDragging && pagerPositionOverride != null) {
+            val clamped = pagerPositionOverride.coerceIn(0f, maxSlotIndex.toFloat())
+            settleAnim.snapTo(clamped)
         }
     }
 
@@ -166,9 +192,9 @@ fun PillNavigationBar(
         MaterialTheme.colorScheme.surface
     ).copy(
         alpha = when {
-            isMinimal -> 0.98f
+            isMinimal -> 0.96f
             isOutline -> 0.45f
-            isGlass -> config.transparency.coerceIn(0.45f, 0.98f)
+            isGlass -> config.transparency.coerceIn(0.45f, 0.96f)
             else -> config.transparency.coerceIn(0.65f, 1.0f)
         }
     )
@@ -195,18 +221,30 @@ fun PillNavigationBar(
 
     val outerRadius = config.cornerRadiusDp.coerceIn(10f, 40f).dp
     val barHeight = if (isCompact) (config.heightDp - 10f).coerceAtLeast(48f).dp else config.heightDp.coerceIn(50f, 84f).dp
-    val outerPadding = if (config.pillStyle == PillStyle.FLOATING_PILL || config.pillStyle == PillStyle.FLOATING_BOTTOM || config.pillStyle == PillStyle.GLASS_PILL) {
+    val outerPadding = if (
+        config.pillStyle == PillStyle.FLOATING_PILL ||
+        config.pillStyle == PillStyle.FLOATING_BOTTOM ||
+        config.pillStyle == PillStyle.GLASS_PILL
+    ) {
         config.pillHorizontalPaddingDp.dp
     } else {
         0.dp
     }
+    val innerPadH = 6.dp
+    val innerPadV = 6.dp
 
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = if (isGlass) 0.30f else 0.14f),
-            Color.White.copy(alpha = 0.06f)
+    val borderBrush = remember(isGlass) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (isGlass) 0.30f else 0.14f),
+                Color.White.copy(alpha = 0.06f)
+            )
         )
-    )
+    }
+
+    val geometry = remember(innerWidthPx, allSlots.size) {
+        NavigationLogic.computeSlotGeometry(innerWidthPx = innerWidthPx, itemCount = allSlots.size)
+    }
 
     Box(
         modifier = modifier
@@ -229,46 +267,32 @@ fun PillNavigationBar(
                 } else Modifier
             )
             .height(barHeight)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
-            .onSizeChanged { barWidthPx = it.width.toFloat() }
+            // Apply inner padding FIRST so innerWidthPx & pointerInput share the exact same box!
+            .padding(horizontal = innerPadH, vertical = innerPadV)
+            .onSizeChanged { innerWidthPx = it.width.toFloat() }
             .then(
                 if (config.dragIndicatorEnabled && allSlots.size > 1) {
-                    Modifier.pointerInput(allSlots) {
+                    Modifier.pointerInput(allSlots, config.hapticFeedback, animSpec) {
                         detectHorizontalDragGestures(
                             onDragStart = { offset ->
-                                isDragging = true
                                 val target = NavigationLogic.calculateDragProgress(
                                     pointerX = offset.x,
                                     totalWidth = size.width.toFloat(),
                                     itemCount = allSlots.size
                                 )
+                                dragPos = target
+                                isDragging = true
                                 lastHapticIndex = NavigationLogic.resolveDropIndex(target, allSlots.size)
-                                scope.launch { indicatorProgress.snapTo(target) }
-                            },
-                            onDragEnd = {
-                                val resolvedIndex = NavigationLogic.resolveDropIndex(
-                                    indicatorProgress.value,
-                                    allSlots.size
-                                )
-                                isDragging = false
-                                val chosen = allSlots.getOrNull(resolvedIndex)
-                                scope.launch { indicatorProgress.animateTo(resolvedIndex.toFloat(), animSpec) }
-                                if (chosen != null) {
-                                    if (chosen.id == NavDestinationId.MORE) onOpenMore()
-                                    else onSelectDestination(chosen.id)
-                                }
-                            },
-                            onDragCancel = {
-                                isDragging = false
-                                scope.launch { indicatorProgress.animateTo(selectedIndex.toFloat(), animSpec) }
                             },
                             onHorizontalDrag = { change, _ ->
                                 change.consume()
+                                // Direct state write — ZERO coroutine launch per pointer frame!
                                 val target = NavigationLogic.calculateDragProgress(
                                     pointerX = change.position.x,
                                     totalWidth = size.width.toFloat(),
                                     itemCount = allSlots.size
                                 )
+                                dragPos = target
                                 val hoveredIdx = NavigationLogic.resolveDropIndex(target, allSlots.size)
                                 if (hoveredIdx != lastHapticIndex) {
                                     lastHapticIndex = hoveredIdx
@@ -276,37 +300,55 @@ fun PillNavigationBar(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
-                                scope.launch { indicatorProgress.snapTo(target) }
+                            },
+                            onDragEnd = {
+                                val resolvedIndex = NavigationLogic.resolveDropIndex(dragPos, allSlots.size)
+                                val startFrom = dragPos
+                                isDragging = false
+                                val chosen = allSlots.getOrNull(resolvedIndex)
+                                scope.launch {
+                                    settleAnim.snapTo(startFrom)
+                                    settleAnim.animateTo(resolvedIndex.toFloat(), animSpec)
+                                }
+                                if (chosen != null) {
+                                    if (chosen.id == NavDestinationId.MORE) onOpenMore()
+                                    else onSelectDestination(chosen.id)
+                                }
+                            },
+                            onDragCancel = {
+                                val startFrom = dragPos
+                                isDragging = false
+                                scope.launch {
+                                    settleAnim.snapTo(startFrom)
+                                    settleAnim.animateTo(selectedIndex.toFloat(), animSpec)
+                                }
                             }
                         )
                     }
                 } else Modifier
             )
     ) {
-        // Active sliding pill indicator layer
-        val itemCount = allSlots.size.coerceAtLeast(1)
-        val slotWidthPx = if (barWidthPx > 0f) (barWidthPx - with(density) { 12.dp.toPx() }) / itemCount else 0f
-        if (slotWidthPx > 0f) {
-            val slotWidthDp = with(density) { slotWidthPx.toDp() }
-            val currentPos = indicatorProgress.value
-            val stretch = if (config.indicatorStyle == PillIndicatorStyle.ELASTIC_STRETCH) {
-                NavigationLogic.elasticStretchFactor(currentPos)
-            } else 1f
-            val indicatorRadius = (outerRadius.value - 6f).coerceAtLeast(8f).dp
+        // Active sliding pill indicator layer — driven strictly by shared SlotGeometry
+        if (geometry.slotWidthPx > 0f) {
+            val slotWidthDp = with(density) { geometry.slotWidthPx.toDp() }
+            val indicatorRadius = (outerRadius.value - innerPadV.value).coerceAtLeast(8f).dp
+            val slotInsetDp = config.itemSpacingDp.coerceIn(0f, 6f).dp
 
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            x = (currentPos * slotWidthPx).roundToInt(),
+                            x = geometry.indicatorOffsetX(currentVisualPos()).roundToInt(),
                             y = 0
                         )
                     }
                     .width(slotWidthDp)
                     .fillMaxHeight()
-                    .padding(horizontal = config.itemSpacingDp.coerceIn(0f, 8f).dp)
+                    .padding(horizontal = slotInsetDp)
                     .graphicsLayer {
-                        scaleX = stretch
+                        scaleX = if (config.indicatorStyle == PillIndicatorStyle.ELASTIC_STRETCH && animationsEnabled) {
+                            NavigationLogic.elasticStretchFactor(currentVisualPos())
+                        } else 1f
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -336,8 +378,11 @@ fun PillNavigationBar(
                                 .clip(RoundedCornerShape(indicatorRadius))
                                 .background(pillColor)
                                 .then(
-                                    if (isOutline) Modifier.border(1.2.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(indicatorRadius))
-                                    else Modifier
+                                    if (isOutline) Modifier.border(
+                                        1.2.dp,
+                                        accent.copy(alpha = 0.7f),
+                                        RoundedCornerShape(indicatorRadius)
+                                    ) else Modifier
                                 )
                         )
                     }
@@ -345,22 +390,18 @@ fun PillNavigationBar(
             }
         }
 
-        // Foreground destination buttons
+        // Foreground destination buttons — equal weight(1f) slots fill the exact same innerWidthPx!
         Row(
             modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
+            verticalAlignment = Alignment.CenterVertically
         ) {
             allSlots.forEachIndexed { idx, item ->
-                val activeFraction = (1f - kotlin.math.abs(indicatorProgress.value - idx)).coerceIn(0f, 1f)
-                val isSelected = activeFraction > 0.55f
+                val isSelected = highlightedIndex == idx
                 val tint by animateColorAsState(
                     targetValue = if (isSelected) selectedContentColor else unselectedContentColor,
-                    animationSpec = tween(if (animationsEnabled) 150 else 0),
+                    animationSpec = tween(if (animationsEnabled) 140 else 0),
                     label = "pill_tint_${item.id}"
                 )
-
-                val iconScale = if (animationsEnabled) 1f + (activeFraction * 0.08f) else 1f
                 val interactionSource = remember { MutableInteractionSource() }
 
                 Box(
@@ -393,8 +434,12 @@ fun PillNavigationBar(
                             modifier = Modifier
                                 .size(config.iconSizeDp.coerceIn(18f, 30f).dp)
                                 .graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
+                                    if (animationsEnabled) {
+                                        val frac = (1f - abs(currentVisualPos() - idx)).coerceIn(0f, 1f)
+                                        val s = 1f + frac * 0.08f
+                                        scaleX = s
+                                        scaleY = s
+                                    }
                                 }
                         )
                         if (showLabelsEffective) {

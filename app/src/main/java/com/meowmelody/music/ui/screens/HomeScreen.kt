@@ -90,8 +90,8 @@ fun HomeScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 180.dp),
+            .background(androidx.compose.ui.graphics.Color.Transparent),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item {
