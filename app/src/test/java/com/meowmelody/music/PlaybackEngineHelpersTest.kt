@@ -1,6 +1,6 @@
 package com.meowmelody.music
 
-import com.meowmelody.music.core.PerformanceTier
+import com.meowmelody.music.core.DeviceTier
 import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.ui.theme.resolveKawaiiMotionConfig
 import org.junit.Assert.assertEquals
@@ -118,10 +118,10 @@ class PlaybackEngineHelpersTest {
 
     @Test
     fun kawaiiMotionConfigAdaptsToDeviceTierAndReducedMotion() {
-        val low = resolveKawaiiMotionConfig(PerformanceTier.LOW_END, reducedMotion = false)
-        val mid = resolveKawaiiMotionConfig(PerformanceTier.MID_RANGE, reducedMotion = false)
-        val high = resolveKawaiiMotionConfig(PerformanceTier.HIGH_END, reducedMotion = false)
-        val reduced = resolveKawaiiMotionConfig(PerformanceTier.HIGH_END, reducedMotion = true)
+        val low = resolveKawaiiMotionConfig(DeviceTier.LOW_END, reducedMotion = false)
+        val mid = resolveKawaiiMotionConfig(DeviceTier.MID_RANGE, reducedMotion = false)
+        val high = resolveKawaiiMotionConfig(DeviceTier.HIGH_END, reducedMotion = false)
+        val reduced = resolveKawaiiMotionConfig(DeviceTier.HIGH_END, reducedMotion = true)
 
         assertTrue(low.maxParticles < mid.maxParticles)
         assertTrue(mid.maxParticles < high.maxParticles)

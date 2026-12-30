@@ -7,7 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import com.meowmelody.music.core.PerformanceTier
+import com.meowmelody.music.core.DeviceTier
 
 @Immutable
 data class KawaiiPalette(
@@ -62,7 +62,7 @@ private val KawaiiMaterialColors = lightColorScheme(
  * and user reduced-motion preference so low-RAM phones (e.g. realme C31) stay silky smooth.
  */
 fun resolveKawaiiMotionConfig(
-    tier: PerformanceTier,
+    tier: DeviceTier,
     reducedMotion: Boolean
 ): KawaiiMotionConfig {
     if (reducedMotion) {
@@ -75,21 +75,21 @@ fun resolveKawaiiMotionConfig(
         )
     }
     return when (tier) {
-        PerformanceTier.LOW_END -> KawaiiMotionConfig(
+        DeviceTier.LOW_END -> KawaiiMotionConfig(
             maxParticles = 6,
             animateClouds = false,
             animateParticles = true,
             animateMascot = true,
             frameStepMs = 45
         )
-        PerformanceTier.MID_RANGE -> KawaiiMotionConfig(
+        DeviceTier.MID_RANGE -> KawaiiMotionConfig(
             maxParticles = 12,
             animateClouds = true,
             animateParticles = true,
             animateMascot = true,
             frameStepMs = 33
         )
-        PerformanceTier.HIGH_END -> KawaiiMotionConfig(
+        DeviceTier.HIGH_END -> KawaiiMotionConfig(
             maxParticles = 20,
             animateClouds = true,
             animateParticles = true,

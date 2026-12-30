@@ -64,7 +64,7 @@ import kotlinx.coroutines.launch
  *   whenever no visualizer consumer is active.
  * - Explicit [PlaybackHelpers.CrossfadeStateMachine] with cancellation-safe `finally` cleanup.
  * - Meaningful listening threshold via [PlaybackHelpers.PlayCountTracker] (ignores rapid skips).
- * - Full Media3 1.5.1 `onPlaybackResumption(session, controller, isForPlayback)` queue restoration.
+ * - Media3 1.5.1 playback resumption with saved-queue restoration.
  * - Bounded-retry error handling with user-friendly error messages via [PlaybackServiceBridge].
  * - Debounced active queue snapshot persistence in Room.
  */
@@ -699,8 +699,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
-            controller: MediaSession.ControllerInfo,
-            isForPlayback: Boolean
+            controller: MediaSession.ControllerInfo
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             serviceScope.launch {
