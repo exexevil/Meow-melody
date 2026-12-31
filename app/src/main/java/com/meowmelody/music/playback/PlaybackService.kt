@@ -165,7 +165,7 @@ class PlaybackService : MediaLibraryService() {
                     container.audioEffectsManager.attachToSession(audioSessionId)
                     PlaybackServiceBridge.updateAudioSessionId(audioSessionId)
                 } else {
-                    container.audioEffectsManager.release()
+                    container.audioEffectsManager.detachFromSession()
                     PlaybackServiceBridge.updateAudioSessionId(0)
                 }
             }
@@ -1044,7 +1044,7 @@ class PlaybackService : MediaLibraryService() {
         snapshotSaveJob?.cancel()
         sleepTimerManager.cancel()
         visualizerEngine.stop()
-        container.audioEffectsManager.release()
+        container.audioEffectsManager.detachFromSession()
         PlaybackServiceBridge.updateAudioSessionId(0)
         crossfadeDeckPlayer?.release()
         crossfadeDeckPlayer = null
