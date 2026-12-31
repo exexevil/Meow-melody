@@ -174,8 +174,14 @@ class PlaybackService : MediaLibraryService() {
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     cancelActiveCrossfade("manual_transition")
                 }
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                // A repeat transition is still a completed track boundary: end-of-track
+                // and track-count sleep timers must advance even in repeat-one/repeat-all mode.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                ) {
                     sleepTimerManager.notifyTrackTransition()
+                }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     // When gapless is explicitly disabled, perform a crisp reset fade boundary
                     if (!currentPrefs.gaplessPlayback && currentPrefs.crossfadeDurationMs <= 0 && !crossfadeMachine.isActive) {
                         animatePlayerVolume(from = 0.0f, to = 1f, durationMs = 220)
