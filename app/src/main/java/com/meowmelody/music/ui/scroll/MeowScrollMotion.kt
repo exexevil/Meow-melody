@@ -7,8 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalViewConfiguration
 import com.meowmelody.music.core.DeviceTier
 
 /**
@@ -19,14 +18,11 @@ internal val LocalMeowFlingBehavior = compositionLocalOf<FlingBehavior?> { null 
 
 @Composable
 internal fun rememberMeowFlingBehavior(tier: DeviceTier): FlingBehavior {
-    val density = LocalDensity.current
     val platformFling = ScrollableDefaults.flingBehavior()
-    val maxVelocityDpPerSecond = when (tier) {
-        DeviceTier.LOW_END -> 2_800f
-        DeviceTier.MID_RANGE -> 3_200f
-        DeviceTier.HIGH_END -> 3_600f
+    val platformMaximumVelocity = LocalViewConfiguration.current.maximumFlingVelocity
+    val maxVelocityPxPerSecond = remember(platformMaximumVelocity, tier) {
+        resolveMaxFlingVelocity(platformMaximumVelocity, tier)
     }
-    val maxVelocityPxPerSecond = with(density) { maxVelocityDpPerSecond.dp.toPx() }
 
     return remember(platformFling, maxVelocityPxPerSecond) {
         VelocityCappedFlingBehavior(
@@ -39,6 +35,20 @@ internal fun rememberMeowFlingBehavior(tier: DeviceTier): FlingBehavior {
 @Composable
 internal fun currentMeowFlingBehavior(): FlingBehavior =
     LocalMeowFlingBehavior.current ?: ScrollableDefaults.flingBehavior()
+
+/**
+ * Scale the platform-provided maximum instead of hard-coding px/dp values. This preserves
+ * manufacturer density and input-device calibration while gently reducing extreme flicks.
+ */
+internal fun resolveMaxFlingVelocity(platformMaximumVelocity: Float, tier: DeviceTier): Float {
+    if (!platformMaximumVelocity.isFinite() || platformMaximumVelocity <= 0f) return 0f
+    val platformFraction = when (tier) {
+        DeviceTier.LOW_END -> 0.76f
+        DeviceTier.MID_RANGE -> 0.86f
+        DeviceTier.HIGH_END -> 0.96f
+    }
+    return platformMaximumVelocity * platformFraction
+}
 
 /**
  * Pure velocity policy kept separate so both sign directions and invalid inputs are testable.
