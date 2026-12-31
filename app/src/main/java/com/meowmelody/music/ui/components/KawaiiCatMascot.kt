@@ -87,7 +87,13 @@ fun KawaiiCatMascot(
                             boundedElapsedNs,
                             4200
                         )
-                        lastFrameNs = frameTimeNs
+                        // Preserve the cadence remainder so 22ms/33ms budgets do not
+                        // collapse to every second display frame on a 60Hz panel.
+                        lastFrameNs = if (elapsedNs > frameIntervalNs * 3L) {
+                            frameTimeNs
+                        } else {
+                            lastFrameNs + frameIntervalNs
+                        }
                     }
                 }
             }
