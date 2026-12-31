@@ -388,6 +388,11 @@ private fun MeowMelodyRootApp(
         if (uri != null) {
             scope.launch {
                 val res = container.backupManager.restoreBackupFromUri(uri)
+                res.onSuccess {
+                    // Restored folder exclusions are app-owned filters, so MediaStore
+                    // generation tracking cannot detect this change on its own.
+                    container.scanner.scanLibrary(forceFullRescan = true)
+                }
                 statusMessage = res.getOrElse { "Backup restore failed: ${it.localizedMessage}" }
             }
         }
