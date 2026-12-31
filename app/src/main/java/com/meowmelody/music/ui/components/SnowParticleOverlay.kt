@@ -17,7 +17,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.audio.MusicVisualFeatures
-import com.meowmelody.music.audio.VisualizerConsumer
 import com.meowmelody.music.core.DeviceTier
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
