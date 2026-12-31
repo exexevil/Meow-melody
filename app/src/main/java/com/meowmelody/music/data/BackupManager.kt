@@ -6,11 +6,40 @@ import androidx.room.withTransaction
 import com.meowmelody.music.domain.AppearancePreset
 import com.meowmelody.music.domain.MeowMelodyBackup
 import com.meowmelody.music.domain.Playlist
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+private suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> {
+    return try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+}
+
+internal object BackupNameLogic {
+    fun uniqueRestoredPlaylistName(name: String, existingNames: Set<String>): String {
+        val baseName = name.ifBlank { "Restored Playlist" }
+        if (baseName !in existingNames) return baseName
+
+        var suffix = 1
+        while (true) {
+            val candidate = if (suffix == 1) {
+                "$baseName (Restored)"
+            } else {
+                "$baseName (Restored $suffix)"
+            }
+            if (candidate !in existingNames) return candidate
+            suffix++
+        }
+    }
+}
 
 class BackupManager(
     private val context: Context,
@@ -24,7 +53,7 @@ class BackupManager(
     }
 
     suspend fun exportBackupToUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val customization = preferences.getCustomization()
             val presets = preferences.customPresetsFlow.first()
             val eqProfiles = preferences.equalizerProfilesFlow.first()
@@ -109,10 +138,10 @@ class BackupManager(
                 }
 
                 val playlistDao = database.playlistDao()
-                val existingNames = playlistDao.getAllPlaylists().map { it.name }.toSet()
+                val existingNames = playlistDao.getAllPlaylists().mapTo(mutableSetOf()) { it.name }
                 for (pl in backup.playlists) {
-                    val cleanName = pl.name.ifBlank { "Restored Playlist" }
-                    val targetName = if (cleanName in existingNames) "$cleanName (Restored)" else cleanName
+                    val targetName = BackupNameLogic.uniqueRestoredPlaylistName(pl.name, existingNames)
+                    existingNames.add(targetName)
                     val newId = playlistDao.insertPlaylist(
                         PlaylistEntity(
                             name = targetName,
