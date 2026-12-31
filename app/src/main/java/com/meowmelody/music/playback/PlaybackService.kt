@@ -688,13 +688,22 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-                .add(SessionCommand(CMD_SET_SLEEP_TIMER, Bundle.EMPTY))
-                .add(SessionCommand(CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY))
-                .add(SessionCommand(CMD_FADE_PAUSE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_SET_AUDIO_BALANCE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_RESTORE_QUEUE, Bundle.EMPTY))
+            // Keep standard media controls available to Android Auto, Bluetooth and
+            // other legitimate media controllers, but reserve app-specific commands for
+            // this application's own MediaController. In particular, third-party clients
+            // must not be able to restore private saved queues or alter local playback DSP.
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .buildUpon()
+                .apply {
+                    if (controller.packageName == packageName) {
+                        add(SessionCommand(CMD_SET_SLEEP_TIMER, Bundle.EMPTY))
+                        add(SessionCommand(CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY))
+                        add(SessionCommand(CMD_FADE_PAUSE, Bundle.EMPTY))
+                        add(SessionCommand(CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY))
+                        add(SessionCommand(CMD_SET_AUDIO_BALANCE, Bundle.EMPTY))
+                        add(SessionCommand(CMD_RESTORE_QUEUE, Bundle.EMPTY))
+                    }
+                }
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
@@ -735,6 +744,11 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle
         ): ListenableFuture<SessionResult> {
+            if (controller.packageName != packageName) {
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED)
+                )
+            }
             when (customCommand.customAction) {
                 CMD_SET_SLEEP_TIMER -> {
                     val modeName = args.getString(EXTRA_TIMER_MODE, SleepTimerMode.DURATION.name)
