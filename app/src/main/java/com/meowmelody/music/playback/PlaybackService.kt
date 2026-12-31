@@ -903,6 +903,13 @@ class PlaybackService : MediaLibraryService() {
                     continue
                 }
 
+                // Items returned by our browse tree already carry a valid local URI; do not
+                // reinterpret their display metadata as a fresh voice-search query.
+                if (requested.localConfiguration != null) {
+                    resolved += requested
+                    continue
+                }
+
                 // A browser/controller may send a media ID without a playback URI.
                 val mediaId = requested.mediaId.toLongOrNull()
                 if (mediaId != null) {
@@ -916,15 +923,11 @@ class PlaybackService : MediaLibraryService() {
                     continue
                 }
 
-                // Preserve already-playable requests. Legacy controllers may instead pass a URI
-                // only as request metadata, which must be promoted to a local player URI.
-                if (requested.localConfiguration != null) {
-                    resolved += requested
-                } else {
-                    val requestedUri = requested.requestMetadata.mediaUri
-                    if (requestedUri != null) {
-                        resolved += requested.buildUpon().setUri(requestedUri).build()
-                    }
+                // Legacy controllers may pass a URI only as request metadata; promote it to
+                // the player URI when no local configuration was supplied.
+                val requestedUri = requested.requestMetadata.mediaUri
+                if (requestedUri != null) {
+                    resolved += requested.buildUpon().setUri(requestedUri).build()
                 }
             }
 
@@ -951,6 +954,9 @@ class PlaybackService : MediaLibraryService() {
                 .distinct()
                 .joinToString(" ")
             if (structuredQuery.isNotEmpty()) return structuredQuery
+
+            // Metadata on an already-playable item describes that item, not a search request.
+            if (item.localConfiguration != null) return ""
 
             return listOfNotNull(
                 item.mediaMetadata.title?.toString(),
