@@ -75,9 +75,10 @@ fun GlobalReactiveBackground(
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     val isForeground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val sysConstraints = rememberSystemLightingConstraints()
+    val fullPerformanceMode = performanceProfile.fullPerformanceMode
     val effectiveReduced = settings.reducedMotion || globalReducedMotion || sysConstraints.systemAnimatorDisabled
     val lightingActive = settings.enabled && settings.lightingMode != AnimatedLightingMode.OFF
-    val batteryThrottled = sysConstraints.isPowerSaveMode && settings.respectBatterySaver
+    val batteryThrottled = sysConstraints.isPowerSaveMode && settings.respectBatterySaver && !fullPerformanceMode
     val wantsLiveAnalysis = lightingActive && isForeground && !effectiveReduced && !batteryThrottled
 
     DisposableEffect(wantsLiveAnalysis) {
@@ -135,6 +136,7 @@ fun GlobalReactiveBackground(
     val initialSpec = remember(
         settings,
         performanceProfile.tier,
+        fullPerformanceMode,
         effectiveReduced,
         sysConstraints.isPowerSaveMode
     ) {
@@ -147,11 +149,12 @@ fun GlobalReactiveBackground(
             audioEnergy = 0f,
             beatPulse = 0f,
             deviceTier = performanceProfile.tier,
-            requestedFps = settings.targetFps,
-            lowPowerMode = settings.lowPowerMode,
+            requestedFps = if (fullPerformanceMode) 60 else settings.targetFps,
+            lowPowerMode = settings.lowPowerMode && !fullPerformanceMode,
             reducedMotion = effectiveReduced,
             batterySaverActive = sysConstraints.isPowerSaveMode,
-            respectBatterySaver = settings.respectBatterySaver
+            respectBatterySaver = settings.respectBatterySaver,
+            fullPerformanceMode = fullPerformanceMode
         )
     }
 
@@ -222,11 +225,12 @@ fun GlobalReactiveBackground(
             audioEnergy = features.energyEnvelope,
             beatPulse = features.beatPulse,
             deviceTier = performanceProfile.tier,
-            requestedFps = settings.targetFps,
-            lowPowerMode = settings.lowPowerMode,
+            requestedFps = if (fullPerformanceMode) 60 else settings.targetFps,
+            lowPowerMode = settings.lowPowerMode && !fullPerformanceMode,
             reducedMotion = effectiveReduced,
             batterySaverActive = sysConstraints.isPowerSaveMode,
-            respectBatterySaver = settings.respectBatterySaver
+            respectBatterySaver = settings.respectBatterySaver,
+            fullPerformanceMode = fullPerformanceMode
         )
 
         val bass = features.bass * intensity
