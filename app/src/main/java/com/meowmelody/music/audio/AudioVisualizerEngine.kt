@@ -60,7 +60,7 @@ enum class VisualizerConsumer(val mask: Int) {
  * - Smooth crossfade energy awareness across main and crossfade decks.
  * - Honest [VisualizerStatus] reporting with zero playback interruption on error.
  */
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class AudioVisualizerEngine {
 
     enum class DeckId {
