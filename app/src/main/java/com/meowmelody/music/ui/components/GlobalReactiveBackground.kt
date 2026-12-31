@@ -179,7 +179,7 @@ fun GlobalReactiveBackground(
 
     LaunchedEffect(isForeground, initialSpec.targetFps, lightingActive) {
         if (!isForeground || !lightingActive || initialSpec.targetFps <= 0) return@LaunchedEffect
-        val stepMs = (1000L / initialSpec.targetFps).coerceAtLeast(22L) // Never exceeds ~45 FPS
+        val stepMs = (1000L / initialSpec.targetFps).coerceAtLeast(16L) // Full Performance supports up to 60 FPS
         val maxElapsedNs = stepMs * 1_000_000L * 3L
         var lastFrameNs = SystemClock.elapsedRealtimeNanos()
         while (isActive) {
