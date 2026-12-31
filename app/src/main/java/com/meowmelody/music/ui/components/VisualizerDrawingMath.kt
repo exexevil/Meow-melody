@@ -12,6 +12,9 @@ internal object VisualizerDrawingMath {
     fun sanitizeMagnitude(value: Float): Float =
         if (value.isNaN() || value.isInfinite()) 0f else value.coerceIn(0f, 1f)
 
+    fun sanitizeWaveformSample(value: Float): Float =
+        if (value.isNaN() || value.isInfinite()) 0f else value.coerceIn(-1f, 1f)
+
     fun mirroredHalfHeight(magnitude: Float, availableHeight: Float): Float {
         if (availableHeight.isNaN() || availableHeight.isInfinite() || availableHeight <= 0f) return 0f
         return sanitizeMagnitude(magnitude) * availableHeight * 0.5f

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,9 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -152,10 +149,10 @@ fun PlayerVolumeControl(
                     Box(
                         modifier = Modifier
                             .width(52.dp)
-                            .height(136.dp)
+                            .height(112.dp)
                             .clip(RoundedCornerShape(26.dp))
                             .semantics {
-                                role = Role.Slider
+                                contentDescription = "Playback volume"
                                 stateDescription = "$percent percent"
                                 progressBarRangeInfo = ProgressBarRangeInfo(displayedVolume, 0f..1f)
                                 setProgress { requested ->

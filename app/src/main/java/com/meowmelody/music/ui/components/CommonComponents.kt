@@ -423,7 +423,7 @@ fun VisualizerCanvas(
                     strokeWidth = 1.dp.toPx()
                 )
                 for (i in 0 until count) {
-                    val y = midY + waveform[i].coerceIn(-1f, 1f) * (h * 0.44f)
+                    val y = midY + VisualizerDrawingMath.sanitizeWaveformSample(waveform[i]) * (h * 0.44f)
                     if (i == 0) reusablePath.moveTo(0f, y) else reusablePath.lineTo(i * stepX, y)
                 }
                 drawPath(
@@ -433,9 +433,10 @@ fun VisualizerCanvas(
                 )
             }
             VisualizerStyle.FREQUENCY_LINE -> {
+                if (bandCount < 2) return@Canvas
                 reusablePath.rewind()
                 fillPath.rewind()
-                val count = bandCount.coerceAtLeast(2)
+                val count = bandCount
                 val stepX = w / (count - 1).toFloat()
                 fillPath.moveTo(0f, h)
                 for (i in 0 until count) {
@@ -461,7 +462,8 @@ fun VisualizerCanvas(
                 val center = Offset(w / 2f, h / 2f)
                 val baseRadius = minOf(w, h) * 0.28f
                 val maxExtend = minOf(w, h) * 0.21f
-                val count = bandCount.coerceAtLeast(12)
+                val count = bandCount
+                if (count <= 0) return@Canvas
                 drawCircle(
                     color = color.copy(alpha = 0.20f),
                     radius = baseRadius,

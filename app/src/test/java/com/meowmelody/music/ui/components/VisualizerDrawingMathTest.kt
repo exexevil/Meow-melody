@@ -23,6 +23,15 @@ class VisualizerDrawingMathTest {
     }
 
     @Test
+    fun sanitizesWaveformSamplesBeforeDrawingPaths() {
+        assertEquals(0f, VisualizerDrawingMath.sanitizeWaveformSample(Float.NaN), 0f)
+        assertEquals(0f, VisualizerDrawingMath.sanitizeWaveformSample(Float.POSITIVE_INFINITY), 0f)
+        assertEquals(-1f, VisualizerDrawingMath.sanitizeWaveformSample(-1.5f), 0f)
+        assertEquals(1f, VisualizerDrawingMath.sanitizeWaveformSample(1.5f), 0f)
+        assertEquals(0.4f, VisualizerDrawingMath.sanitizeWaveformSample(0.4f), 0f)
+    }
+
+    @Test
     fun mirroredBarsUseHalfOfAvailableHeightAndRejectInvalidGeometry() {
         assertEquals(25f, VisualizerDrawingMath.mirroredHalfHeight(0.5f, 100f), 0.001f)
         assertEquals(50f, VisualizerDrawingMath.mirroredHalfHeight(1f, 100f), 0.001f)
