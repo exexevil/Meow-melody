@@ -1,7 +1,5 @@
 package com.meowmelody.music.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -23,40 +21,37 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.palette.graphics.Palette
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
 import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.audio.MusicVisualFeatures
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.LocalMeowAccent
+import com.meowmelody.music.domain.AnimatedLightingMode
 import com.meowmelody.music.domain.BackgroundColorSource
 import com.meowmelody.music.domain.GlobalBackgroundSettings
 import com.meowmelody.music.domain.GlobalBackgroundStyle
-import kotlinx.coroutines.Dispatchers
+import com.meowmelody.music.ui.lighting.ArtworkPaletteCache
+import com.meowmelody.music.ui.lighting.LightingMath
+import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Shared, offline, music-reactive animated background rendered once behind the entire app.
+ * Shared, offline, music-reactive animated lighting & background rendered once behind the app.
  *
  * Performance & design guarantees:
  * - Shares [AudioVisualizerEngine] via [MusicVisualFeatures] (zero duplicate FFT engines).
- * - Uses simple GPU-friendly radial gradients & a single reused [Path] — ZERO full-screen blur.
- * - Extracts artwork dominant/vibrant colors offline using AndroidX Palette on a tiny 64px bitmap.
- * - Throttled gently to ~20-26 FPS (lower on low-RAM / realme C31) and completely paused when
- *   the screen is backgrounded, disabled, or reduced-motion is enabled.
- * - Never intercepts touches.
+ * - Uses LRU-cached 64px [ArtworkPaletteCache] with luminance/contrast guardrails.
+ * - Adapts FPS <= 45 FPS on high-end and <= 22 FPS on low-RAM devices (e.g. realme C31).
+ * - Respects OS Battery Saver, animator duration scale, reduced motion, and peaceful pause settling.
  */
 @Composable
 fun GlobalReactiveBackground(
@@ -74,11 +69,15 @@ fun GlobalReactiveBackground(
     val baseBg = MaterialTheme.colorScheme.background
     val secondaryTheme = MaterialTheme.colorScheme.secondary
     val tertiaryTheme = MaterialTheme.colorScheme.tertiary
+    val isDarkBackdrop = remember(baseBg) { baseBg.luminance() < 0.45f }
 
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     val isForeground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
-    val effectiveReduced = settings.reducedMotion || globalReducedMotion
-    val wantsLiveAnalysis = settings.enabled && isForeground && !effectiveReduced
+    val sysConstraints = rememberSystemLightingConstraints()
+    val effectiveReduced = settings.reducedMotion || globalReducedMotion || sysConstraints.systemAnimatorDisabled
+    val lightingActive = settings.enabled && settings.lightingMode != AnimatedLightingMode.OFF
+    val batteryThrottled = sysConstraints.isPowerSaveMode && settings.respectBatterySaver
+    val wantsLiveAnalysis = lightingActive && isForeground && !effectiveReduced && !batteryThrottled
 
     DisposableEffect(wantsLiveAnalysis) {
         onConsumerDemandChanged(wantsLiveAnalysis)
@@ -87,12 +86,11 @@ fun GlobalReactiveBackground(
         }
     }
 
-    // Extract subtle artwork palette offline only when artwork changes and adaptation is enabled
     var artPrimary by remember { mutableStateOf<Color?>(null) }
     var artSecondary by remember { mutableStateOf<Color?>(null) }
 
-    LaunchedEffect(artworkUri, settings.artworkColorAdaptation, settings.colorSource, settings.enabled) {
-        val shouldExtract = settings.enabled &&
+    LaunchedEffect(artworkUri, settings.artworkColorAdaptation, settings.colorSource, lightingActive, isDarkBackdrop) {
+        val shouldExtract = lightingActive &&
             settings.artworkColorAdaptation &&
             settings.colorSource != BackgroundColorSource.THEME_ACCENT &&
             settings.colorSource != BackgroundColorSource.AMBIENT_MONOCHROME &&
@@ -104,23 +102,9 @@ fun GlobalReactiveBackground(
             return@LaunchedEffect
         }
 
-        val extracted = withContext(Dispatchers.IO) {
-            runCatching {
-                val request = ImageRequest.Builder(context)
-                    .data(artworkUri)
-                    .size(64)
-                    .allowHardware(false)
-                    .build()
-                val res = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
-                val bmp: Bitmap = (res.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
-                val palette = Palette.from(bmp).maximumColorCount(8).generate()
-                val p1 = palette.vibrantSwatch?.rgb ?: palette.dominantSwatch?.rgb
-                val p2 = palette.mutedSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: p1
-                if (p1 != null) Pair(Color(p1), Color(p2 ?: p1)) else null
-            }.getOrNull()
-        }
-        artPrimary = extracted?.first
-        artSecondary = extracted?.second
+        val cached = ArtworkPaletteCache.getOrExtract(context, artworkUri, isDarkBackdrop)
+        artPrimary = cached?.primary
+        artSecondary = cached?.secondary
     }
 
     val targetColorA = when (settings.colorSource) {
@@ -139,53 +123,75 @@ fun GlobalReactiveBackground(
     val colorA by animateColorAsState(targetColorA, animationSpec = tween(900), label = "bg_cA")
     val colorB by animateColorAsState(targetColorB, animationSpec = tween(1100), label = "bg_cB")
 
-    // Static fallback when disabled or reduced motion is enabled
-    if (!settings.enabled) {
+    if (!lightingActive) {
         Box(modifier = modifier.fillMaxSize().background(baseBg))
         return
     }
 
-    if (effectiveReduced) {
-        val calmAlpha = (settings.opacity * 0.45f).coerceIn(0.08f, 0.42f)
+    val featuresState = visualizerEngine.features.collectAsStateWithLifecycle()
+    val initialSpec = remember(
+        settings,
+        performanceProfile.tier,
+        effectiveReduced,
+        sysConstraints.isPowerSaveMode
+    ) {
+        LightingMath.resolveLightingFrameSpec(
+            mode = settings.lightingMode,
+            lightingIntensity = settings.lightingIntensity,
+            backgroundEnabled = settings.enabled,
+            baseOpacity = settings.opacity,
+            isPlaying = false,
+            audioEnergy = 0f,
+            beatPulse = 0f,
+            deviceTier = performanceProfile.tier,
+            requestedFps = settings.targetFps,
+            lowPowerMode = settings.lowPowerMode,
+            reducedMotion = effectiveReduced,
+            batterySaverActive = sysConstraints.isPowerSaveMode,
+            respectBatterySaver = settings.respectBatterySaver
+        )
+    }
+
+    if (initialSpec.isStaticFallback) {
         Box(
             modifier = modifier
                 .fillMaxSize()
                 .background(baseBg)
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(colorA.copy(alpha = calmAlpha), Color.Transparent),
-                        center = Offset(220f, 180f),
-                        radius = 900f
+                        colors = listOf(
+                            colorA.copy(alpha = initialSpec.primaryGlowAlpha),
+                            colorB.copy(alpha = initialSpec.secondaryGlowAlpha * 0.65f),
+                            Color.Transparent
+                        ),
+                        center = Offset(240f, 180f),
+                        radius = 960f
                     )
                 )
         )
         return
     }
 
-    // Collect music features only while visible & live; reads happen inside Canvas draw phase
-    val featuresState = visualizerEngine.features.collectAsStateWithLifecycle()
-
-    // Gentle throttled ambient clock phase so background stays silky without spinning 60Hz when idle
     var phase by remember { mutableFloatStateOf(0f) }
-    val effectiveFps = when {
-        settings.lowPowerMode || performanceProfile.allowRgb565 -> settings.targetFps.coerceAtMost(22)
-        else -> settings.targetFps.coerceIn(18, 30)
-    }
 
-    LaunchedEffect(isForeground, effectiveFps, settings.enabled) {
-        if (!isForeground || !settings.enabled) return@LaunchedEffect
-        val stepMs = (1000L / effectiveFps).coerceAtLeast(33L)
+    LaunchedEffect(isForeground, initialSpec.targetFps, lightingActive) {
+        if (!isForeground || !lightingActive || initialSpec.targetFps <= 0) return@LaunchedEffect
+        val stepMs = (1000L / initialSpec.targetFps).coerceAtLeast(22L) // Never exceeds ~45 FPS
         while (isActive) {
             val f = featuresState.value
-            val speedBoost = if (f.isPlaying) (1f + f.energyEnvelope * 1.4f + f.beatPulse * 0.8f) else 0.25f
-            phase = (phase + 0.012f * speedBoost) % (2f * PI.toFloat())
+            val speedBoost = if (f.isPlaying) {
+                (0.95f + f.energyEnvelope * 1.25f + f.beatPulse * 0.65f)
+            } else {
+                0.18f // Gentle restful breath when paused
+            }
+            phase = (phase + 0.011f * speedBoost) % (2f * PI.toFloat())
             delay(stepMs)
         }
     }
 
     val ribbonPath = remember { Path() }
     val intensity = settings.intensity.coerceIn(0.1f, 1f)
-    val baseOpacity = settings.opacity.coerceIn(0.1f, 0.85f)
+    val isEnhanced = settings.lightingMode == AnimatedLightingMode.ENHANCED
 
     Canvas(
         modifier = modifier
@@ -197,15 +203,30 @@ fun GlobalReactiveBackground(
         if (w <= 0f || h <= 0f) return@Canvas
 
         val features: MusicVisualFeatures = featuresState.value
+        val spec = LightingMath.resolveLightingFrameSpec(
+            mode = settings.lightingMode,
+            lightingIntensity = settings.lightingIntensity,
+            backgroundEnabled = settings.enabled,
+            baseOpacity = settings.opacity,
+            isPlaying = features.isPlaying,
+            audioEnergy = features.energyEnvelope,
+            beatPulse = features.beatPulse,
+            deviceTier = performanceProfile.tier,
+            requestedFps = settings.targetFps,
+            lowPowerMode = settings.lowPowerMode,
+            reducedMotion = effectiveReduced,
+            batterySaverActive = sysConstraints.isPowerSaveMode,
+            respectBatterySaver = settings.respectBatterySaver
+        )
+
         val bass = features.bass * intensity
         val mid = features.mid * intensity
-        val treble = features.treble * intensity
         val pulse = features.beatPulse * intensity
         val env = features.energyEnvelope * intensity
         val p = phase
 
-        val alphaA = (baseOpacity * (0.28f + env * 0.42f + pulse * 0.16f)).coerceIn(0.05f, 0.65f)
-        val alphaB = (baseOpacity * (0.22f + mid * 0.36f + treble * 0.12f)).coerceIn(0.04f, 0.52f)
+        val alphaA = spec.primaryGlowAlpha
+        val alphaB = spec.secondaryGlowAlpha
 
         when (settings.style) {
             GlobalBackgroundStyle.LIQUID_AURORA -> {
@@ -213,7 +234,7 @@ fun GlobalReactiveBackground(
                     x = w * (0.26f + 0.18f * cos(p)),
                     y = h * (0.22f + 0.14f * sin(p * 0.9f))
                 )
-                val r1 = maxOf(w, h) * (0.58f + bass * 0.26f + pulse * 0.08f)
+                val r1 = maxOf(w, h) * (0.58f + bass * 0.24f + pulse * 0.08f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(colorA.copy(alpha = alphaA), Color.Transparent),
@@ -228,7 +249,7 @@ fun GlobalReactiveBackground(
                     x = w * (0.76f + 0.16f * sin(p * 0.8f)),
                     y = h * (0.74f + 0.14f * cos(p * 0.7f))
                 )
-                val r2 = maxOf(w, h) * (0.52f + mid * 0.22f)
+                val r2 = maxOf(w, h) * (0.52f + mid * 0.20f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(colorB.copy(alpha = alphaB), Color.Transparent),
@@ -265,7 +286,6 @@ fun GlobalReactiveBackground(
             }
 
             GlobalBackgroundStyle.SOFT_RIBBONS -> {
-                // Soft ambient base glow
                 drawRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
@@ -277,9 +297,7 @@ fun GlobalReactiveBackground(
                         end = Offset(w, h)
                     )
                 )
-                // Two slow organic frequency-reactive ribbons (reuses single Path)
-                val ribbonCount = 2
-                for (r in 0 until ribbonCount) {
+                for (r in 0 until 2) {
                     ribbonPath.reset()
                     val baseY = h * (0.34f + r * 0.30f)
                     val amp = h * (0.04f + (if (r == 0) bass else mid) * 0.09f)
@@ -293,7 +311,7 @@ fun GlobalReactiveBackground(
                     }
                     drawPath(
                         path = ribbonPath,
-                        color = (if (r == 0) colorA else colorB).copy(alpha = (alphaA * 0.55f).coerceIn(0.05f, 0.38f)),
+                        color = (if (r == 0) colorA else colorB).copy(alpha = spec.ribbonAlpha),
                         style = Stroke(width = (36.dp.toPx() * (0.8f + env * 0.4f)))
                     )
                 }
@@ -316,6 +334,24 @@ fun GlobalReactiveBackground(
                     center = center
                 )
             }
+        }
+
+        // Coherent bottom aura tying FloatingMusicButton + PillNavigationBar into the scene in Enhanced mode
+        if (isEnhanced) {
+            val dockCenter = Offset(w * 0.5f, h * 0.96f)
+            val dockRadius = w * (0.70f + pulse * 0.12f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colorA.copy(alpha = (spec.controlAccentAlpha * 0.75f).coerceIn(0.04f, 0.26f)),
+                        Color.Transparent
+                    ),
+                    center = dockCenter,
+                    radius = dockRadius
+                ),
+                radius = dockRadius,
+                center = dockCenter
+            )
         }
     }
 }

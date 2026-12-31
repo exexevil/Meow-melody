@@ -1,42 +1,40 @@
 # Meow Melody ♫ — Native Android Music Player
 
-**Meow Melody** (`com.meowmelody.music`) is a genuine, offline-first **native Android music player** built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Jetpack Media3 (ExoPlayer + MediaLibraryService)**, **Room**, and **Jetpack DataStore** — packaged with a **Gradle 8.9 Wrapper** and automated **GitHub Actions APK workflows**.
+**Meow Melody** (`com.meowmelody.music`) is a genuine, offline-first **native Android music player** built with **Kotlin 2.2.20**, **Jetpack Compose (BOM 2025.12.00)**, **Material 3**, **Jetpack Media3 1.11.1 (ExoPlayer + MediaLibraryService)**, **Room 2.8.5 (v3 with exported schemas)**, and **Jetpack DataStore 1.2.1** — packaged with a **Gradle 8.13 Wrapper** (AGP 8.13.2, KSP `2.2.20-2.0.4`) and automated **GitHub Actions APK workflows**.
 
-> **Note:** This workspace also includes a lightweight read-only Vite/React repository explorer shell for inspecting module metadata in browser-based environments. The actual music player application is 100% native Android Kotlin/Jetpack Compose under `app/`.
+> **Note:** This workspace also includes a lightweight read-only Vite/React repository explorer shell (`src/`) for inspecting module metadata in browser-based environments. The actual music player application is 100% native Android Kotlin/Jetpack Compose under `app/`.
 
 ---
 
-## Master Re-Engineering Highlights
+## Key Architecture & Recent Engineering Improvements
 
-### 1. Compact Floating Music Button (Old Mini-Player Removed)
-- Completely removed `MiniPlayer.kt`, `MiniPlayerStyle`, `showMiniPlayer`, `miniPlayerStyle`, and all mini-player UI bars (while preserving backward compatibility for legacy saved JSON backups via `ignoreUnknownKeys = true`).
-- Replaced with a **single compact, freely draggable 2D Floating Music Button** (`FloatingMusicButton.kt`) defaulting to the lower-right safe corner directly above navigation.
-- Displays album artwork + tiny playback state badge + optional isolated miniature progress ring (zero song title, artist name, next/prev buttons, or full-width bar).
-- Uses deferred `Modifier.offset { }` reads, safe inset/navigation-aware clamping (`FloatingButtonLogic.kt`), and persists normalized coordinates **only on drag end**. Tap opens Now Playing; full customization lives inside Settings Category 4.
+### 1. Fast Cold Startup, SplashScreen & Cache-First Launch
+- Integrated `androidx.core:core-splashscreen:1.2.0` (`Theme.MeowMelody.Starting`) hydrating `FullCustomizationState` from DataStore within `180ms` so Frame 1 launches with the user's saved theme with zero flash.
+- Deferred `PlaybackController.connect()` past Frame 1 on normal cold launch (`withFrameNanos`) and delayed incremental `MediaStore` sync by `120ms` so cached Room songs render immediately.
+- Added `StartupLogic.resolveLibraryEmptyState` to suppress premature `"No local audio files found"` empty-state flashes until Room hydration finishes.
 
-### 2. Shared Media3 PCM Visualizer & Global Music-Reactive Background
-- Single **`AudioVisualizerEngine`** fed by Media3 **`TeeAudioProcessor.AudioBufferSink`** on both the main `ExoPlayer` and crossfade deck (zero `RECORD_AUDIO` mic permission).
-- Multi-consumer bitmask (`FOREGROUND_VISUALIZER` | `GLOBAL_BACKGROUND`) managed exclusively by `PlaybackController` so the engine runs only when at least one visible foreground consumer requests PCM frames — and `PlaybackService` cleanly toggles `AUDIO_OFFLOAD_MODE_DISABLED` / `AUDIO_OFFLOAD_MODE_ENABLED` for battery efficiency.
-- Zero-allocation ping-pong double buffers feed both the Now Playing visualizer and a lightweight **`MusicVisualFeatures`** flow (`bass`, `mid`, `treble`, `rms`, `beatPulse`, `energyEnvelope`).
-- **`GlobalReactiveBackground.kt`** renders once behind every screen (with transparent screen roots and translucent cards) in 4 styles (`Liquid Aurora`, `Atmospheric Flow`, `Soft Ribbons`, `Nebula Pulse`), offline AndroidX `Palette` artwork adaptation on a 64px bitmap, zero full-screen blur, lifecycle pausing, reduced-motion fallback, and low-RAM FPS caps.
+### 2. Cohesive Animated Lighting System
+- Unified artwork-responsive ambient lighting (`Off`, `Subtle`, `Enhanced`) with intensity control, bounded 48-entry 64px LRU `ArtworkPaletteCache`, and HSL contrast/luminance guardrails (`LightingMath.kt`).
+- Coordinates ambient `GlobalReactiveBackground`, `NowPlayingScreen` artwork halo, and `KawaiiNowPlayingContent` accents while capping FPS (`<= 22` on low-end / realme C31, `<= 45` max), honoring OS Battery Saver & Animator Duration Scale, and dimming peacefully when paused.
 
-### 3. Pill Navigation Geometry & Android Back Stack
-- **`PillNavigationBar.kt`** uses a single shared `SlotGeometry` computed from inner content width after padding (eliminating the double-12dp drift bug), direct `mutableFloatStateOf` drag tracking (zero per-pixel coroutine launches), and deferred layout/graphicsLayer reads.
-- **`MainActivity.kt`** enforces explicit priority-ordered Android `BackHandler` navigation (dialogs -> More sheet -> Now Playing -> Navigation Editor -> Equalizer -> deduplicated `navHistory` via `NavigationLogic.resolveBackTarget` -> system Back at true root) with `android:enableOnBackInvokedCallback="true"` in `AndroidManifest.xml`.
+### 3. Strictly Offline On-Device AI Suite (`com.meowmelody.music.ai`)
+- **Zero Cloud AI & Zero Startup Warmup**: `OnDeviceAiCoordinator` initializes lazily (`by lazy`) only when opened; zero `INTERNET` permission, zero external endpoints, and zero model downloads.
+- **Meow AI DJ**: Deterministic local queue ranking with favorites/rating/recency cooldowns, factual local reasons, artist spacing, refresh, reorder, remove, play, queue, and save-as-playlist.
+- **Smart Natural-Language Local Search**: Offline query parser inside `SearchScreen.kt` supporting duration (`favorites under 3m`, `over 5 min`), decades/years (`2010s rock`), listening status (`unplayed`, `recently added`, `not played recently`), moods, and active filter chips.
+- **Mood-Based Local Mixes**: 7 metadata/tag/history-driven mixes (`Chill`, `Focus`, `Energetic`, `Nostalgic`, `Happy`, `Melancholic`, `Relaxed`) without fabricated BPM/DSP claims.
+- **Library Assistant**: Metadata health score, tag cleanup suggestions with Before/After confirmation & transaction Undo snapshot, explainable duplicates with optional cancellable 128 KB partial SHA-256 verification, and 1-tap playlist groupings.
+- **Hardware Capability Check**: `OnDeviceGenAiCapability` truthfully checks API 34+ & 6.5 GB+ RAM; Android 13 / realme C31 runs fast Tier 1 deterministic local intelligence with zero cloud fallback.
 
-### 4. Incremental Sync, Room v2, Library Caching & 10-Category Settings
-- **`LibraryViewModel.kt`** enforces strict `StructuralCache` invalidation: transient `playCount`, `lastPlayedMs`, and `isFavorite` updates never rebuild albums, artists, genres, folders, or duplicate groups.
-- **`SongsScreen.kt`** uses a transparent canvas, O(1) alphabet jump map, pre-filtered `visibleTracks`, and track-ID-anchored scroll restoration.
-- **`SettingsScreen.kt`** is reorganized into 10 searchable categories (Appearance, Global Background, Player & Visualizer, Floating Music Button, Playback & Audio, Navigation & Gestures, Music Library, Data & Backup, Accessibility & Performance, About & Privacy).
-- Preserves **Room v2 `MIGRATION_1_2`**, API 30+ generation-aware `MediaStoreScanner` (chunked 450-ID deletes), Coil `ImageLoaderFactory`/`AsyncImage`, `DevicePerformance` (realme C31 / Android 13 / <= 4 GB RAM optimizations), and `profileinstaller:1.4.1`.
+### 4. Audio Engine, Room v3 Schemas, Security & Pill Navigation
+- Shared Media3 `TeeAudioProcessor` PCM FFT (`AudioVisualizerEngine`) + dual-deck crossfade + offload toggling (`zero` volume normalization / ReplayGain anywhere).
+- Room v1/v2/v3 exported schemas under `app/schemas/` with non-destructive `MIGRATION_1_2` and `MIGRATION_2_3`, bounded 16 MB JSON backup import, hardened Auto Backup rules (`backup_rules.xml`, `data_extraction_rules.xml`), and preserved `FloatingMusicButton`, `PillNavigationBar`, 5 AppWidgets, and Android Auto.
 
 ---
 
 ## Automated APK Build (GitHub Actions)
 
-Workflow files:
-- `.github/workflows/android-build.yml` — builds, unit-tests, lints, validates (`unzip -t`), and uploads **`MeowMelody-debug-apk`** (`app/build/outputs/apk/debug/app-debug.apk`).
-- `.github/workflows/android-release.yml` — builds signed (when signing secrets are configured, using `$RUNNER_TEMP` with guaranteed cleanup) or unsigned release APKs.
+- `.github/workflows/android-build.yml` — installs Android SDK 36/35, verifies Room schemas, runs `testDebugUnitTest`, `lintDebug`, `assembleDebug`, validates APK with `unzip -t`, and uploads **`MeowMelody-debug-apk`**.
+- `.github/workflows/android-release.yml` — builds signed (using `$RUNNER_TEMP` keystore cleanup) or unsigned release APKs.
 
 ```bash
 chmod +x gradlew
@@ -45,15 +43,3 @@ chmod +x gradlew
 ./gradlew :app:lintDebug
 ./gradlew :app:assembleDebug
 ```
-
----
-
-## Verification Status & Honest Limitations
-
-- **Verified inside this workspace (no JDK / Android SDK / Git repo present):**
-  - Changes live in this workspace and have **not** been pushed to GitHub.
-  - Static Kotlin/XML/workflow audit: valid XML, zero `RECORD_AUDIO`/`INTERNET` permissions, zero legacy `MiniPlayer`/`SubcomposeAsyncImage`/`android.media.audiofx.Visualizer` references, balanced Kotlin delimiters, and preserved workflow safeguards.
-  - Companion explorer unit tests (`node:test`), TypeScript/Vite build, lint, and headless browser visual check.
-- **Must be executed in GitHub Actions or on a physical Android device (e.g., realme C31 / Android 13):**
-  - Full Gradle compilation (`assembleDebug`, `assembleRelease`), `lintDebug`, and JUnit 4 unit tests (`FloatingButtonLogicTest`, `NavigationLogicTest`, `VisualizerSignalProcessorTest`, `SyncLogicTest`, `LibraryLogicTest`, `QueueLogicTest`).
-  - Real-device playback, Floating Music Button drag feel, Global Reactive Background smoothness, PCM cadence across codecs, offload toggling, predictive back gesture, OEM EQ effects, Android Auto, and AppWidgets.

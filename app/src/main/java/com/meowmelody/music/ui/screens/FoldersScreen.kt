@@ -47,6 +47,7 @@ import com.meowmelody.music.ui.components.EmptyStateView
 fun FoldersScreen(
     folders: List<FolderNode>,
     currentTrackId: Long?,
+    isLibraryLoaded: Boolean = true,
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
@@ -85,7 +86,14 @@ fun FoldersScreen(
             )
         }
 
-        if (folders.isEmpty()) {
+        if (folders.isEmpty() && !isLibraryLoaded) {
+            Text(
+                "Loading folders…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+            )
+        } else if (folders.isEmpty()) {
             EmptyStateView("No folders indexed", "Grant storage access to browse music folders directly.")
         } else {
             LazyColumn(

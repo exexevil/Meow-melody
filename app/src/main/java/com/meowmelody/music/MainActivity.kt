@@ -12,6 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -78,6 +81,7 @@ import com.meowmelody.music.domain.NavPlacement
 import com.meowmelody.music.domain.NavigationLogic
 import com.meowmelody.music.domain.Playlist
 import com.meowmelody.music.domain.SortOrder
+import com.meowmelody.music.domain.StartupLogic
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.TrackLyrics
 import com.meowmelody.music.library.MetadataEditRequest
@@ -89,6 +93,7 @@ import com.meowmelody.music.ui.components.AddToPlaylistDialog
 import com.meowmelody.music.ui.components.FloatingMusicButton
 import com.meowmelody.music.ui.components.GlobalReactiveBackground
 import com.meowmelody.music.ui.components.MetadataEditDialog
+import com.meowmelody.music.ui.lighting.ArtworkPaletteCache
 import com.meowmelody.music.ui.screens.AlbumsScreen
 import com.meowmelody.music.ui.screens.ArtistsScreen
 import com.meowmelody.music.ui.screens.EqualizerScreen
@@ -96,6 +101,7 @@ import com.meowmelody.music.ui.screens.FavoritesScreen
 import com.meowmelody.music.ui.screens.FoldersScreen
 import com.meowmelody.music.ui.screens.GenresScreen
 import com.meowmelody.music.ui.screens.HomeScreen
+import com.meowmelody.music.ui.screens.MeowAiScreen
 import com.meowmelody.music.ui.screens.MoreDirectoryScreen
 import com.meowmelody.music.ui.screens.NowPlayingScreen
 import com.meowmelody.music.ui.screens.PlaylistsScreen
@@ -104,13 +110,18 @@ import com.meowmelody.music.ui.screens.SearchScreen
 import com.meowmelody.music.ui.screens.SettingsScreen
 import com.meowmelody.music.ui.screens.SongsScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
 
     private var pendingExternalAudioUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
@@ -119,10 +130,36 @@ class MainActivity : ComponentActivity() {
         }
 
         val container = (application as MeowMelodyApp).container
-        container.playbackController.connect()
+        var isCustomizationReady by mutableStateOf(false)
+        var initialCustomization by mutableStateOf(FullCustomizationState())
+
+        splashScreen.setKeepOnScreenCondition { !isCustomizationReady }
+
+        lifecycleScope.launch {
+            try {
+                val hydrated = withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(StartupLogic.INITIAL_HYDRATION_TIMEOUT_MS) {
+                        container.preferences.customizationFlow.first()
+                    }
+                }
+                if (hydrated != null) {
+                    initialCustomization = hydrated
+                }
+            } finally {
+                isCustomizationReady = true
+            }
+        }
+
+        // Only connect PlaybackService eagerly when launched from an external audio VIEW intent.
+        // Normal cold launches defer service binding past Frame 1 so UI opens immediately.
+        if (!StartupLogic.shouldDeferPlaybackConnect(pendingExternalAudioUri != null)) {
+            container.playbackController.connect()
+        }
 
         setContent {
-            val customization by container.preferences.customizationFlow.collectAsStateWithLifecycle(initialValue = FullCustomizationState())
+            val customization by container.preferences.customizationFlow.collectAsStateWithLifecycle(
+                initialValue = initialCustomization
+            )
             val libraryViewModel: LibraryViewModel = viewModel(factory = LibraryViewModel.factory(container))
 
             MeowMelodyTheme(customization = customization) {
@@ -220,12 +257,24 @@ private fun MeowMelodyRootApp(
         }
     }
 
-    // Register debounced MediaStore observer & trigger lightweight incremental sync if changed
-    DisposableEffect(hasAudioPermission) {
+    // Deferred PlaybackService connection on normal cold launch so Frame 1 renders cleanly first
+    LaunchedEffect(initialExternalAudioUri) {
+        if (StartupLogic.shouldDeferPlaybackConnect(initialExternalAudioUri != null)) {
+            withFrameNanos { }
+            container.playbackController.connect()
+        }
+    }
+
+    // Register debounced MediaStore observer & trigger lightweight incremental sync slightly after Frame 1
+    // so cached Room data renders immediately without MediaStore binder contention.
+    LaunchedEffect(hasAudioPermission) {
         if (hasAudioPermission) {
+            delay(StartupLogic.POST_FRAME_SYNC_DELAY_MS)
             container.scanner.registerObserver()
             libraryViewModel.syncIfNeeded()
         }
+    }
+    DisposableEffect(hasAudioPermission) {
         onDispose {
             container.scanner.unregisterObserver()
         }
@@ -453,6 +502,7 @@ private fun MeowMelodyRootApp(
                 currentTrack = playbackMeta.currentTrack,
                 scanState = scanState,
                 hasAudioPermission = hasAudioPermission,
+                isLibraryLoaded = library.isLoaded,
                 onRequestPermission = {
                     val perms = buildList {
                         add(audioPermission)
@@ -474,6 +524,7 @@ private fun MeowMelodyRootApp(
                 tracks = library.visibleTracks,
                 currentTrackId = playbackMeta.currentTrack?.id,
                 sortOrder = songSort,
+                isLibraryLoaded = library.isLoaded,
                 savedScrollTrackId = libraryViewModel.savedSongsScrollTrackId(),
                 onSaveScrollTrackId = { trackId -> libraryViewModel.recordSongsScrollTrackId(trackId) },
                 onChangeSort = { sort -> scope.launch { container.preferences.saveSongSort(sort) } },
@@ -488,6 +539,7 @@ private fun MeowMelodyRootApp(
             NavDestinationId.ALBUMS -> AlbumsScreen(
                 albums = library.albums,
                 currentTrackId = playbackMeta.currentTrack?.id,
+                isLibraryLoaded = library.isLoaded,
                 onToggleGridList = {
                     scope.launch {
                         container.preferences.updateCustomization {
@@ -504,6 +556,7 @@ private fun MeowMelodyRootApp(
             NavDestinationId.ARTISTS -> ArtistsScreen(
                 artists = library.artists,
                 currentTrackId = playbackMeta.currentTrack?.id,
+                isLibraryLoaded = library.isLoaded,
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
@@ -513,6 +566,7 @@ private fun MeowMelodyRootApp(
             NavDestinationId.GENRES -> GenresScreen(
                 genres = library.genres,
                 currentTrackId = playbackMeta.currentTrack?.id,
+                isLibraryLoaded = library.isLoaded,
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
@@ -522,6 +576,7 @@ private fun MeowMelodyRootApp(
             NavDestinationId.FOLDERS -> FoldersScreen(
                 folders = library.folders,
                 currentTrackId = playbackMeta.currentTrack?.id,
+                isLibraryLoaded = library.isLoaded,
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
@@ -697,7 +752,8 @@ private fun MeowMelodyRootApp(
                 onRestoreBackup = { restoreBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                 onClearArtworkCache = {
                     context.imageLoader.memoryCache?.clear()
-                    statusMessage = "Artwork memory cache cleared"
+                    ArtworkPaletteCache.clear()
+                    statusMessage = "Artwork memory & lighting palette cache cleared"
                 },
                 lyricsFolderLabel = lyricsTreeUriStr?.substringAfterLast("%3A")?.substringAfterLast('/')?.ifBlank { "Selected" } ?: "Not selected",
                 onPickLyricsFolder = { pickLyricsFolderLauncher.launch(null) },
@@ -735,6 +791,23 @@ private fun MeowMelodyRootApp(
                     }
                 },
                 onBack = { navigateTo(NavDestinationId.SETTINGS) }
+            )
+            NavDestinationId.MEOW_AI -> MeowAiScreen(
+                tracks = library.visibleTracks,
+                currentTrack = playbackMeta.currentTrack,
+                aiCoordinator = container.aiCoordinator,
+                onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
+                onAddToQueue = { container.playbackController.addToQueue(it) },
+                onSavePlaylist = { name, list ->
+                    scope.launch(Dispatchers.IO) {
+                        val now = System.currentTimeMillis()
+                        val id = container.database.playlistDao().insertPlaylist(
+                            PlaylistEntity(name = name, createdAtMs = now, updatedAtMs = now)
+                        )
+                        container.database.playlistDao().replacePlaylistTracks(id, list.map { it.id }, now)
+                    }
+                },
+                onStatusMessage = { msg -> statusMessage = msg }
             )
             NavDestinationId.MORE -> MoreDirectoryScreen(
                 navConfig = customization.navConfig,

@@ -24,6 +24,7 @@ enum class NavDestinationId(val defaultLabel: String, val defaultIconKey: String
     SEARCH("Search", "search"),
     SETTINGS("Settings", "settings"),
     EQUALIZER("Equalizer", "equalizer"),
+    MEOW_AI("Meow AI", "auto_awesome"),
     MORE("More", "grid_view")
 }
 
@@ -121,7 +122,8 @@ data class NavConfig(
             NavItemConfig(NavDestinationId.QUEUE, order = 8, visibleInPrimary = false),
             NavItemConfig(NavDestinationId.SEARCH, order = 9, visibleInPrimary = false),
             NavItemConfig(NavDestinationId.EQUALIZER, order = 10, visibleInPrimary = false),
-            NavItemConfig(NavDestinationId.SETTINGS, order = 11, visibleInPrimary = false)
+            NavItemConfig(NavDestinationId.SETTINGS, order = 11, visibleInPrimary = false),
+            NavItemConfig(NavDestinationId.MEOW_AI, order = 12, visibleInPrimary = false)
         )
     }
 }
@@ -186,6 +188,13 @@ enum class BackgroundColorSource(val displayName: String) {
 }
 
 @Serializable
+enum class AnimatedLightingMode(val displayName: String) {
+    OFF("Off"),
+    SUBTLE("Subtle"),
+    ENHANCED("Enhanced")
+}
+
+@Serializable
 data class GlobalBackgroundSettings(
     val enabled: Boolean = true,
     val style: GlobalBackgroundStyle = GlobalBackgroundStyle.LIQUID_AURORA,
@@ -195,7 +204,11 @@ data class GlobalBackgroundSettings(
     val artworkColorAdaptation: Boolean = true,
     val targetFps: Int = 26,
     val lowPowerMode: Boolean = false,
-    val reducedMotion: Boolean = false
+    val reducedMotion: Boolean = false,
+    val lightingMode: AnimatedLightingMode = AnimatedLightingMode.SUBTLE,
+    val lightingIntensity: Float = 0.65f,
+    val artworkHaloEnabled: Boolean = true,
+    val respectBatterySaver: Boolean = true
 )
 
 @Serializable

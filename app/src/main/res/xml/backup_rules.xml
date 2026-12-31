@@ -2,4 +2,6 @@
 <full-backup-content>
     <include domain="sharedpref" path="." />
     <include domain="database" path="meow_melody.db" />
+    <include domain="file" path="datastore/" />
+    <exclude domain="cache" path="artwork_cache/" />
 </full-backup-content>

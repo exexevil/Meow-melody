@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
@@ -53,9 +54,11 @@ import com.meowmelody.music.customization.LocalMeowCustomization
 import com.meowmelody.music.domain.Album
 import com.meowmelody.music.domain.Artist
 import com.meowmelody.music.domain.HomeSectionId
+import com.meowmelody.music.domain.LibraryEmptyStateMode
 import com.meowmelody.music.domain.LibraryScanState
 import com.meowmelody.music.domain.NavDestinationId
 import com.meowmelody.music.domain.Playlist
+import com.meowmelody.music.domain.StartupLogic
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.ui.components.AlbumCard
 import com.meowmelody.music.ui.components.ArtworkImage
@@ -74,6 +77,7 @@ fun HomeScreen(
     currentTrack: Track?,
     scanState: LibraryScanState,
     hasAudioPermission: Boolean,
+    isLibraryLoaded: Boolean = true,
     onRequestPermission: () -> Unit,
     onRescan: () -> Unit,
     onPlayTrack: (List<Track>, Int, Boolean) -> Unit,
@@ -86,6 +90,12 @@ fun HomeScreen(
     val orderedSections = remember(custom.homeSections) {
         custom.homeSections.filter { it.visible }.sortedBy { it.order }
     }
+    val emptyStateMode = StartupLogic.resolveLibraryEmptyState(
+        hasAudioPermission = hasAudioPermission,
+        isLibraryLoaded = isLibraryLoaded,
+        trackCount = tracks.size,
+        isScanning = scanState.isScanning
+    )
 
     LazyColumn(
         modifier = Modifier
@@ -108,7 +118,11 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "${Formatters.formatTrackCount(tracks.size)} • Offline Library",
+                        text = if (!isLibraryLoaded && tracks.isEmpty()) {
+                            "Loading offline library…"
+                        } else {
+                            "${Formatters.formatTrackCount(tracks.size)} • Offline Library"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -164,8 +178,25 @@ fun HomeScreen(
             }
         }
 
-        if (hasAudioPermission && tracks.isEmpty() && !scanState.isScanning) {
-            item {
+        if (emptyStateMode == LibraryEmptyStateMode.LOADING_CACHE) {
+            item(key = "home_cache_loading") {
+                Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+                    Text(
+                        "Restoring cached tracks…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape),
+                        color = accent.copy(alpha = 0.65f)
+                    )
+                }
+            }
+        } else if (emptyStateMode == LibraryEmptyStateMode.EMPTY_CONFIRMED) {
+            item(key = "home_empty_confirmed") {
                 EmptyStateView(
                     title = "No local audio files found",
                     subtitle = "Add MP3, FLAC, OGG, M4A, or WAV files to your device and tap rescan.",
@@ -186,6 +217,9 @@ fun HomeScreen(
                             QuickActionPill("Shuffle All", Icons.Rounded.Shuffle) {
                                 if (tracks.isNotEmpty()) onPlayTrack(tracks, 0, true)
                             }
+                        }
+                        item {
+                            QuickActionPill("Meow AI", Icons.Rounded.AutoAwesome) { onNavigate(NavDestinationId.MEOW_AI) }
                         }
                         item {
                             QuickActionPill("Favorites", Icons.Rounded.Favorite) { onNavigate(NavDestinationId.FAVORITES) }

@@ -1,4 +1,11 @@
 <resources>
+    <style name="Theme.MeowMelody.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/mm_bg_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/mm_surface_dark</item>
+        <item name="postSplashScreenTheme">@style/Theme.MeowMelody</item>
+    </style>
+
     <style name="Theme.MeowMelody" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/mm_bg_dark</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

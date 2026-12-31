@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import androidx.room.withTransaction
 import com.meowmelody.music.data.AppDatabase
 import com.meowmelody.music.data.PreferencesRepository
@@ -88,6 +89,7 @@ class MediaStoreScanner(
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.R)
     private suspend fun syncApi30Plus(
         forceFullRescan: Boolean,
         cachedTrackCount: Int,

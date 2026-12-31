@@ -71,7 +71,21 @@ class BackupManager(
         runCatching {
             val input = context.contentResolver.openInputStream(uri)
                 ?: error("Unable to open selected backup file")
-            val content = input.use { it.readBytes().toString(Charsets.UTF_8) }
+            val content = input.use { stream ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = stream.read(chunk)
+                    if (read <= 0) break
+                    total += read
+                    require(total <= MAX_BACKUP_BYTES) {
+                        "Backup file exceeds 16 MB safety limit"
+                    }
+                    buffer.write(chunk, 0, read)
+                }
+                buffer.toString(Charsets.UTF_8.name())
+            }
             require(content.isNotBlank()) { "Selected backup file is empty" }
             val backup = json.decodeFromString<MeowMelodyBackup>(content)
             require(backup.version in 1..CURRENT_BACKUP_VERSION) {
@@ -157,5 +171,6 @@ class BackupManager(
 
     companion object {
         const val CURRENT_BACKUP_VERSION = 2
+        private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
     }
 }

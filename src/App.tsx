@@ -25,7 +25,9 @@ const CATEGORIES: { id: ModuleCategory; label: string }[] = [
   { id: 'build', label: 'Build & CI' },
   { id: 'navigation', label: 'Pill Nav' },
   { id: 'playback', label: 'Playback & EQ' },
-  { id: 'library', label: 'Library' },
+  { id: 'lighting', label: 'Lighting' },
+  { id: 'ai', label: 'Meow AI' },
+  { id: 'library', label: 'Room & Library' },
   { id: 'ui', label: 'Compose UI' },
   { id: 'tests', label: 'Tests' },
 ];
@@ -83,7 +85,7 @@ export default function App() {
           <p className="mt-6 max-w-3xl text-sm leading-relaxed text-[#C2C8D6] md:text-base">
             This repository contains the complete native Android Studio project under{' '}
             <code className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-xs text-[#F7C5A8]">app/</code>{' '}
-            with a verified Gradle 8.9 wrapper and automated GitHub Actions workflow at{' '}
+            with a verified Gradle 8.13 wrapper and automated GitHub Actions workflow at{' '}
             <code className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-xs text-[#F7C5A8]">
               .github/workflows/android-build.yml
             </code>
@@ -230,7 +232,7 @@ export default function App() {
                 <code className="inline-block max-w-full overflow-x-auto align-bottom font-mono text-[#F7C5A8]">
                   app/build/outputs/apk/debug/app-debug.apk
                 </code>{' '}
-                as <strong className="text-[#F4F5F7]">Meow-Melody-debug-apk</strong>.
+                as <strong className="text-[#F4F5F7]">MeowMelody-debug-apk</strong>.
               </p>
             </section>
 

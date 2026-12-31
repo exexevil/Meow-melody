@@ -67,7 +67,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,13 +81,14 @@ import com.meowmelody.music.core.Formatters
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.LocalMeowAccent
 import com.meowmelody.music.customization.LocalMeowCustomization
+import com.meowmelody.music.domain.AnimatedLightingMode
 import com.meowmelody.music.domain.DoubleTapArtworkAction
 import com.meowmelody.music.domain.LibraryLogic
 import com.meowmelody.music.domain.PlaybackMetadataState
 import com.meowmelody.music.domain.PlaybackProgressState
 import com.meowmelody.music.domain.PlayerLayoutStyle
 import com.meowmelody.music.domain.PlayerThemeStyle
-import com.meowmelody.music.domain.RepeatMode
+import com.meowmelody.music.domain.RepeatMode as PlayerRepeatMode
 import com.meowmelody.music.domain.SleepTimerMode
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.TrackLyrics
@@ -94,6 +97,9 @@ import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.CustomSeekBar
 import com.meowmelody.music.ui.components.RatingStars
 import com.meowmelody.music.ui.components.VisualizerCanvas
+import com.meowmelody.music.ui.lighting.ArtworkPaletteCache
+import com.meowmelody.music.ui.lighting.LightingMath
+import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
 import com.meowmelody.music.ui.theme.KawaiiPlayerTheme
 import kotlinx.coroutines.flow.StateFlow
 
@@ -127,9 +133,39 @@ fun NowPlayingScreen(
     onCancelSleepTimer: () -> Unit
 ) {
     val track = metadataState.currentTrack ?: return
+    val context = LocalContext.current
     val custom = LocalMeowCustomization.current
     val playerCfg = custom.playerSettings
+    val bgCfg = custom.globalBackground
     val accent = LocalMeowAccent.current
+    val isDarkBackdrop = MaterialTheme.colorScheme.background.luminance() < 0.45f
+    val sysConstraints = rememberSystemLightingConstraints()
+    val featuresState = visualizerEngine.features.collectAsStateWithLifecycle()
+
+    var artworkHaloColor by remember { mutableStateOf<Color?>(null) }
+    LaunchedEffect(track.artworkUri, playerCfg.dynamicArtworkColors, bgCfg.lightingMode, bgCfg.artworkHaloEnabled, isDarkBackdrop) {
+        if (playerCfg.dynamicArtworkColors && bgCfg.lightingMode != AnimatedLightingMode.OFF && !track.artworkUri.isNullOrBlank()) {
+            artworkHaloColor = ArtworkPaletteCache.getOrExtract(context, track.artworkUri, isDarkBackdrop)?.primary
+        } else {
+            artworkHaloColor = null
+        }
+    }
+    val effectiveAccent = artworkHaloColor ?: accent
+    val lightingSpec = LightingMath.resolveLightingFrameSpec(
+        mode = bgCfg.lightingMode,
+        lightingIntensity = bgCfg.lightingIntensity,
+        backgroundEnabled = bgCfg.enabled,
+        baseOpacity = bgCfg.opacity,
+        isPlaying = metadataState.isPlaying,
+        audioEnergy = featuresState.value.energyEnvelope,
+        beatPulse = featuresState.value.beatPulse,
+        deviceTier = performanceProfile.tier,
+        requestedFps = bgCfg.targetFps,
+        lowPowerMode = bgCfg.lowPowerMode,
+        reducedMotion = custom.animationSettings.reducedMotion || bgCfg.reducedMotion || sysConstraints.systemAnimatorDisabled,
+        batterySaverActive = sysConstraints.isPowerSaveMode,
+        respectBatterySaver = bgCfg.respectBatterySaver
+    )
 
     var showLyrics by remember { mutableStateOf(false) }
     var showLyricsEditor by remember { mutableStateOf(false) }
@@ -173,6 +209,8 @@ fun NowPlayingScreen(
                 progressFlow = progressFlow,
                 lyrics = lyrics,
                 playerCfg = playerCfg,
+                bgCfg = bgCfg,
+                lightingSpec = lightingSpec,
                 visualizerEngine = visualizerEngine,
                 performanceProfile = performanceProfile,
                 globalReducedMotion = custom.animationSettings.reducedMotion,
@@ -349,6 +387,20 @@ fun NowPlayingScreen(
                                 .fillMaxWidth(artFraction)
                                 .aspectRatio(1f)
                                 .then(
+                                    if (bgCfg.artworkHaloEnabled && lightingSpec.enabled) {
+                                        Modifier.background(
+                                            Brush.radialGradient(
+                                                colors = listOf(
+                                                    effectiveAccent.copy(alpha = lightingSpec.artworkHaloAlpha),
+                                                    Color.Transparent
+                                                )
+                                            ),
+                                            shape = RoundedCornerShape(playerCfg.artworkCornerRadiusDp.dp + 14.dp)
+                                        )
+                                    } else Modifier
+                                )
+                                .padding(if (bgCfg.artworkHaloEnabled && lightingSpec.enabled) 6.dp else 0.dp)
+                                .then(
                                     if (playerCfg.swipeArtworkToSkip) {
                                         Modifier.pointerInput(track.id) {
                                             var dx = 0f
@@ -386,9 +438,13 @@ fun NowPlayingScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .then(
-                                        if (isGlass) Modifier.border(
+                                        if (isGlass || (bgCfg.artworkHaloEnabled && lightingSpec.enabled)) Modifier.border(
                                             1.dp,
-                                            Color.White.copy(alpha = 0.24f),
+                                            if (bgCfg.artworkHaloEnabled && lightingSpec.enabled) {
+                                                effectiveAccent.copy(alpha = (lightingSpec.controlAccentAlpha * 1.4f).coerceIn(0.14f, 0.45f))
+                                            } else {
+                                                Color.White.copy(alpha = 0.24f)
+                                            },
                                             RoundedCornerShape(playerCfg.artworkCornerRadiusDp.dp)
                                         ) else Modifier
                                     )
@@ -420,7 +476,15 @@ fun NowPlayingScreen(
                             Modifier
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isGlass) 0.56f else 0.85f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                                .border(
+                                    0.9.dp,
+                                    if (lightingSpec.enabled) {
+                                        effectiveAccent.copy(alpha = lightingSpec.controlAccentAlpha.coerceIn(0.14f, 0.36f))
+                                    } else {
+                                        Color.White.copy(alpha = 0.14f)
+                                    },
+                                    RoundedCornerShape(24.dp)
+                                )
                                 .padding(horizontal = 16.dp, vertical = 14.dp)
                         } else Modifier.padding(vertical = 6.dp)
                     )
@@ -512,9 +576,9 @@ fun NowPlayingScreen(
                     }
                     IconButton(onClick = onCycleRepeat) {
                         Icon(
-                            imageVector = if (metadataState.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                            imageVector = if (metadataState.repeatMode == PlayerRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             contentDescription = "Repeat",
-                            tint = if (metadataState.repeatMode != RepeatMode.OFF) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (metadataState.repeatMode != PlayerRepeatMode.OFF) accent else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

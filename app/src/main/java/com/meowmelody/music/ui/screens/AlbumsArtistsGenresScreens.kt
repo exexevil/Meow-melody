@@ -61,6 +61,7 @@ import com.meowmelody.music.ui.components.SongRow
 fun AlbumsScreen(
     albums: List<Album>,
     currentTrackId: Long?,
+    isLibraryLoaded: Boolean = true,
     onToggleGridList: () -> Unit,
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
     onToggleFavorite: (Track) -> Unit,
@@ -116,7 +117,14 @@ fun AlbumsScreen(
             }
         }
 
-        if (albums.isEmpty()) {
+        if (albums.isEmpty() && !isLibraryLoaded) {
+            Text(
+                "Loading albums…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+            )
+        } else if (albums.isEmpty()) {
             EmptyStateView("No albums found", "Scan your local library to browse albums.")
         } else if (layout.albumListMode) {
             LazyColumn(
@@ -162,6 +170,7 @@ fun AlbumsScreen(
 fun ArtistsScreen(
     artists: List<Artist>,
     currentTrackId: Long?,
+    isLibraryLoaded: Boolean = true,
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
@@ -193,7 +202,14 @@ fun ArtistsScreen(
             style = MaterialTheme.typography.displaySmall,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
         )
-        if (artists.isEmpty()) {
+        if (artists.isEmpty() && !isLibraryLoaded) {
+            Text(
+                "Loading artists…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+            )
+        } else if (artists.isEmpty()) {
             EmptyStateView("No artists found", "Scan your device audio files to organize artists.")
         } else {
             LazyColumn(
@@ -232,6 +248,7 @@ fun ArtistsScreen(
 fun GenresScreen(
     genres: List<GenreGroup>,
     currentTrackId: Long?,
+    isLibraryLoaded: Boolean = true,
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
@@ -265,7 +282,14 @@ fun GenresScreen(
             style = MaterialTheme.typography.displaySmall,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
         )
-        if (genres.isEmpty()) {
+        if (genres.isEmpty() && !isLibraryLoaded) {
+            Text(
+                "Loading genres…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+            )
+        } else if (genres.isEmpty()) {
             EmptyStateView("No genres indexed", "Genres appear automatically from your song metadata tags.")
         } else {
             LazyVerticalGrid(

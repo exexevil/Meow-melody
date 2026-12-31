@@ -1,6 +1,7 @@
 package com.meowmelody.music.core
 
 import android.content.Context
+import com.meowmelody.music.ai.OnDeviceAiCoordinator
 import com.meowmelody.music.audio.AudioEffectsManager
 import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.data.AppDatabase
@@ -28,6 +29,8 @@ class AppContainer(context: Context) {
     val audioEffectsManager: AudioEffectsManager by lazy { AudioEffectsManager(appContext) }
     val visualizerEngine: AudioVisualizerEngine by lazy { AudioVisualizerEngine() }
     val playbackController: PlaybackController by lazy { PlaybackController(appContext, visualizerEngine) }
+    // Strictly lazy-initialized so cold startup allocates zero AI state unless opened by the user
+    val aiCoordinator: OnDeviceAiCoordinator by lazy { OnDeviceAiCoordinator(appContext, database) }
 
     val defaultPerformanceProfile: PerformanceProfile by lazy {
         DevicePerformance.resolveProfile(appContext, PerformanceMode.AUTO)

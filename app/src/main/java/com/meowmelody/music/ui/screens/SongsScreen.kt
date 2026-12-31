@@ -73,6 +73,7 @@ fun SongsScreen(
     tracks: List<Track>,
     currentTrackId: Long?,
     sortOrder: SortOrder,
+    isLibraryLoaded: Boolean = true,
     savedScrollTrackId: Long? = null,
     onSaveScrollTrackId: (Long) -> Unit = {},
     onChangeSort: (SortOrder) -> Unit,
@@ -238,7 +239,18 @@ fun SongsScreen(
                 }
             }
 
-            if (sorted.isEmpty()) {
+            if (sorted.isEmpty() && !isLibraryLoaded) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Loading offline songs…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (sorted.isEmpty()) {
                 EmptyStateView(
                     title = "No songs in library",
                     subtitle = "Grant audio permission or run a library scan from Home to load your local music."

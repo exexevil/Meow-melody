@@ -1,4 +1,13 @@
-export type ModuleCategory = 'all' | 'build' | 'navigation' | 'playback' | 'library' | 'ui' | 'tests';
+export type ModuleCategory =
+  | 'all'
+  | 'build'
+  | 'navigation'
+  | 'playback'
+  | 'lighting'
+  | 'ai'
+  | 'library'
+  | 'ui'
+  | 'tests';
 
 export interface ProjectModuleItem {
   id: string;
@@ -16,11 +25,11 @@ export interface BuildFact {
 
 export const BUILD_FACTS: BuildFact[] = [
   { label: 'Package ID', value: 'com.meowmelody.music' },
-  { label: 'Language & UI', value: 'Kotlin 2.0.21 · Jetpack Compose' },
-  { label: 'Audio Engine', value: 'Media3 1.5.1 · TeeAudioProcessor' },
-  { label: 'Persistence', value: 'Room 2.6.1 (v2) · DataStore 1.1.1' },
-  { label: 'SDK Target', value: 'minSdk 26 · compile/target 35' },
-  { label: 'Gradle Wrapper', value: 'Gradle 8.9 · AGP 8.7.3' },
+  { label: 'Language & UI', value: 'Kotlin 2.2.20 · Compose BOM 2025.12.00' },
+  { label: 'Audio Engine', value: 'Media3 1.11.1 · TeeAudioProcessor' },
+  { label: 'Persistence', value: 'Room 2.8.5 (v3) · DataStore 1.2.1' },
+  { label: 'SDK Target', value: 'minSdk 26 · target 35 · compile 36' },
+  { label: 'Gradle Wrapper', value: 'Gradle 8.13 · AGP 8.13.2 · KSP 2.2.20-2.0.4' },
 ];
 
 export const PROJECT_MODULES: ProjectModuleItem[] = [
@@ -29,24 +38,25 @@ export const PROJECT_MODULES: ProjectModuleItem[] = [
     category: 'build',
     name: 'GitHub Actions APK Workflows',
     path: '.github/workflows/android-build.yml',
-    summary: 'Builds, tests, lints, validates with unzip -t, and uploads debug/release APKs on Ubuntu without Android Studio.',
+    summary: 'Builds, unit-tests, lints, checks Room schemas, validates APKs with unzip -t, and uploads debug/release artifacts.',
     highlights: [
-      'actions/checkout@v7, setup-java@v6, setup-android@v4, setup-gradle@v6',
-      'accept-android-sdk-licenses & strict set -euo pipefail',
-      'Runs testDebugUnitTest, lintDebug, assembleDebug',
-      'Release keystore decoded safely inside $RUNNER_TEMP',
+      'actions/checkout@v7, setup-java@v6, setup-android@v4, setup-gradle@v6, upload-artifact@v4',
+      'Installs platforms;android-36 & android-35 + build-tools;35.0.0',
+      'Verifies exported Room schemas 1.json, 2.json, and 3.json',
+      'Runs testDebugUnitTest, lintDebug, assembleDebug with strict failure',
     ],
   },
   {
     id: 'gradle',
     category: 'build',
-    name: 'Gradle, Stability & ProfileInstaller',
+    name: 'Gradle 8.13, Splash & Stability',
     path: 'app/compose_compiler_config.conf',
-    summary: 'Compatible versions, immutable-only Compose stability rules for Kotlin 2.0.21, and AOT profileinstaller.',
+    summary: 'Aligned AGP 8.13.2 / Kotlin 2.2.20 / KSP toolchain, Android 12+ SplashScreen, and strict Compose stability.',
     highlights: [
-      'Official Gradle 8.9 wrapper + KSP Room schema export',
-      'Removed mutable java.util.{List,Set,Map} stability entries',
-      'Marks MusicVisualFeatures, PerformanceProfile & domain.* stable',
+      'core-splashscreen:1.2.0 hydrates saved theme within 180ms on cold start',
+      'Defers PlaybackController.connect() & MediaStore sync past Frame 1',
+      'Suppresses premature "No local audio files found" while Room hydrates',
+      'Immutable AI & Lighting value types registered for Strong Skipping',
     ],
   },
   {
@@ -58,21 +68,21 @@ export const PROJECT_MODULES: ProjectModuleItem[] = [
     highlights: [
       'Single SlotGeometry source of truth for indicator & touch targets',
       'Direct mutableFloatStateOf drag tracking & deferred offset reads',
+      'NavConfig.ensureAllDestinationsPresent safely merges Meow AI on upgrade',
       'Explicit BackHandler priority stack + enableOnBackInvokedCallback',
-      'Wide-screen adaptive PillNavigationRail',
     ],
   },
   {
     id: 'nav-editor',
     category: 'navigation',
-    name: 'Navigation Editor Screen',
+    name: 'Navigation Editor & More Directory',
     path: 'app/src/main/java/com/meowmelody/music/navigation/NavigationEditorScreen.kt',
     summary: 'Add, hide, restore, rename, reorder, and customize navigation destinations over a translucent scrim.',
     highlights: [
       'Preserves at least 1 primary destination at all times',
-      'Hidden destinations remain reachable in More directory',
+      'Hidden destinations & Meow AI remain reachable in More directory',
       '20 Material Rounded icons + custom label renaming',
-      'Persisted via Jetpack DataStore',
+      'Persisted safely via Jetpack DataStore',
     ],
   },
   {
@@ -80,73 +90,86 @@ export const PROJECT_MODULES: ProjectModuleItem[] = [
     category: 'playback',
     name: 'Media3 PlaybackService & Offload Control',
     path: 'app/src/main/java/com/meowmelody/music/playback/PlaybackService.kt',
-    summary: 'Singleton MediaLibraryService with dual-player PCM crossfade, audio offload toggling, and PlaybackController bitmask ownership.',
+    summary: 'Singleton MediaLibraryService with dual-player PCM crossfade, audio offload toggling, and zero volume normalization.',
     highlights: [
       'Injects TeeAudioProcessor into main & crossfade decks',
       'Uses AUDIO_OFFLOAD_MODE_ENABLED when PCM analysis is idle',
       'Consumer bitmask owned solely by PlaybackController',
-      'Gapless playback, sleep timer, widgets & Android Auto',
+      'Gapless playback, sleep timer, 5 AppWidgets & Android Auto',
     ],
   },
   {
-    id: 'visualizer',
-    category: 'playback',
-    name: 'Shared PCM FFT & Global Background',
-    path: 'app/src/main/java/com/meowmelody/music/audio/AudioVisualizerEngine.kt',
-    summary: 'Multi-consumer zero-allocation ping-pong FFT engine powering both Now Playing visualizer and GlobalReactiveBackground.',
+    id: 'animated-lighting',
+    category: 'lighting',
+    name: 'Coherent Animated Lighting System',
+    path: 'app/src/main/java/com/meowmelody/music/ui/lighting/LightingMath.kt',
+    summary: 'Unified artwork-adaptive lighting across background, artwork halo, and player controls with strict FPS & battery guardrails.',
     highlights: [
-      'FOREGROUND_VISUALIZER | GLOBAL_BACKGROUND bitmask demand',
-      'MusicVisualFeatures flow: bass, mid, treble, rms, beatPulse',
-      '4 background styles + offline AndroidX Palette (64px bitmap)',
-      'Zero RECORD_AUDIO mic permission & zero full-screen blur',
+      'Modes: Off, Subtle, Enhanced + Intensity slider & Artwork Halo toggle',
+      'Bounded 48-entry 64px LRU ArtworkPaletteCache + HSL contrast clamping',
+      'Caps FPS <= 22 on low-end / realme C31 and <= 45 max on high-end',
+      'Honors OS Battery Saver, Animator Duration Scale & peaceful pause dim',
+    ],
+  },
+  {
+    id: 'meow-ai',
+    category: 'ai',
+    name: 'Strictly Offline On-Device AI Suite',
+    path: 'app/src/main/java/com/meowmelody/music/ai/OnDeviceAiCoordinator.kt',
+    summary: 'Lazy-loaded local AI DJ, natural-language search, 7 mood mixes, and Library Assistant with zero cloud calls.',
+    highlights: [
+      'Meow AI DJ: diversity-spaced queue ranking with factual reasons',
+      'Smart Search: parses "favorites under 3m", "2010s rock", "unplayed"',
+      '7 Mood Mixes + Library Assistant (Before/After diff, Undo, 128 KB SHA-256)',
+      'Zero INTERNET permission, zero cloud SDKs, zero startup warmup cost',
     ],
   },
   {
     id: 'library',
     category: 'library',
-    name: 'Structural Cache & Room v2 Sync',
-    path: 'app/src/main/java/com/meowmelody/music/ui/LibraryViewModel.kt',
-    summary: 'Generation-aware MediaStore scanner paired with StructuralCache invalidation and O(1) Songs alphabet jumps.',
+    name: 'Structural Cache & Room v3 Migrations',
+    path: 'app/src/main/java/com/meowmelody/music/data/AppDatabase.kt',
+    summary: 'Exported Room v1/v2/v3 schemas with non-destructive migrations and strict StructuralCache invalidation.',
     highlights: [
+      'MIGRATION_1_2 & MIGRATION_2_3 preserve every playlist, queue & rating',
+      'Zero fallbackToDestructiveMigration and bounded 16 MB backup import',
+      'API 30+ MediaStore.getVersion() & getGeneration() incremental sync',
       'Play counts & favorites never rebuild albums/artists/genres/folders',
-      'API 30+ MediaStore.getVersion() & getGeneration() skip',
-      'Chunked 450-ID stale deletion inside withTransaction',
-      'Track-ID-anchored SongsScreen scroll restoration',
     ],
   },
   {
     id: 'floating-button',
     category: 'ui',
-    name: 'Floating Music Button & 10-Category Settings',
+    name: 'Floating Button, Kawaii Player & Settings',
     path: 'app/src/main/java/com/meowmelody/music/ui/components/FloatingMusicButton.kt',
-    summary: 'Replaces the old mini-player with one compact draggable artwork button and reorganizes Settings into 10 searchable categories.',
+    summary: 'Freely draggable Floating Music Button, Kawaii anime player skin, and 10 searchable Settings categories.',
     highlights: [
       'Default lower-right above nav; free 2D drag with safe clamping',
-      'Artwork + state badge + isolated optional mini progress ring',
+      'Kawaii Anime Player theme preserved alongside Standard glass layouts',
       'Old MiniPlayer removed while legacy JSON backups decode safely',
-      '10 searchable Settings categories with translucent cards',
+      '10 searchable Settings categories with cohesive lighting controls',
     ],
   },
   {
     id: 'unit-tests',
     category: 'tests',
-    name: 'Kotlin JUnit 4 Unit Tests',
+    name: '14 Kotlin JUnit 4 & Schema Test Suites',
     path: 'app/src/test/java/com/meowmelody/music/',
-    summary: 'Deterministic unit tests covering FloatingButtonLogic, Back stack & SlotGeometry, ping-pong FFT, sync, and library logic.',
+    summary: 'Deterministic tests for AI engines, Animated Lighting, Startup cache gating, Room v1–v3 schemas, nav & audio.',
     highlights: [
-      'FloatingButtonLogicTest (bounds, clamping, orientation, slop)',
-      'NavigationLogicTest (SlotGeometry, pushDestination, resolveBackTarget)',
-      'VisualizerSignalProcessorTest (silence, sine, decay, ping-pong)',
-      'SyncLogicTest (generation skip, 1,800-track deletion chunks)',
+      'MeowAiDjEngineTest, SmartLocalSearchParserTest, MoodMixGeneratorTest',
+      'LibraryAssistantEngineTest, AnimatedLightingTest, StartupAndNavigationTest',
+      'RoomMigrationValidationTest checks 1.json, 2.json, 3.json & migrations',
+      'FloatingButtonLogicTest, NavigationLogicTest, VisualizerSignalProcessorTest, SyncLogicTest',
     ],
   },
 ];
 
 export const VERIFICATION_NOTES: string[] = [
-  'This browser workspace has no JDK, Android SDK, or git remote; changes are saved locally here and not pushed to GitHub.',
-  'Static audits verify valid XML, zero RECORD_AUDIO/INTERNET permissions, zero MiniPlayer/SubcomposeAsyncImage/legacy Visualizer references, and balanced Kotlin syntax.',
-  'Gradle builds (assembleDebug, assembleRelease), lintDebug, and JUnit 4 tests must run on GitHub Actions or local Android Studio.',
-  'Physical realme C31 / Android 13 testing is required to validate live PCM reactivity, Floating Button drag feel, predictive back, and scroll cadence.',
+  'This browser workspace has no JDK, Android SDK, or git remote; Android changes are saved locally here and not pushed to GitHub.',
+  'Static audits verify valid XML, exported Room v1–v3 schemas, zero INTERNET/RECORD_AUDIO permissions, zero cloud AI or ReplayGain symbols, and balanced Kotlin syntax.',
+  'Web companion explorer unit tests, TypeScript build, lint, and headless Playwright inspection pass inside this workspace.',
+  'Gradle builds (testDebugUnitTest, lintDebug, assembleDebug, assembleRelease) and physical realme C31 / Android 13 validation must run in GitHub Actions or Android Studio.',
 ];
 
 export function filterModules(

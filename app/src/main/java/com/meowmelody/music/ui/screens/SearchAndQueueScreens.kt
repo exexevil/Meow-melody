@@ -54,6 +54,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.meowmelody.music.ai.SearchFilterChip
+import com.meowmelody.music.ai.SmartLocalSearchParser
 import com.meowmelody.music.customization.LocalMeowAccent
 import com.meowmelody.music.domain.Album
 import com.meowmelody.music.domain.Artist
@@ -88,29 +90,51 @@ fun SearchScreen(
 ) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(SearchResults()) }
+    var smartChips by remember { mutableStateOf<List<SearchFilterChip>>(emptyList()) }
     val accent = LocalMeowAccent.current
+    val exampleSmartQueries = remember {
+        listOf("favorites under 3m", "unplayed tracks", "recently added", "chill songs")
+    }
 
     LaunchedEffect(query, searchIndex, playlists, tracks) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             results = SearchResults()
+            smartChips = emptyList()
             return@LaunchedEffect
         }
         delay(90L)
-        results = withContext(Dispatchers.Default) {
-            if (searchIndex != null) {
-                searchIndex.search(trimmed, playlists)
-            } else {
-                LibraryLogic.searchLibrary(trimmed, tracks, albums, artists, genres, folders, playlists)
+        val (computedResults, detectedChips) = withContext(Dispatchers.Default) {
+            val smartEval = SmartLocalSearchParser.evaluate(trimmed, tracks)
+            smartEval.parsed.chips.let { chips ->
+                if (smartEval.usedSmartFilters) {
+                    val baseNonSong = if (smartEval.parsed.keywords.isNotEmpty()) {
+                        val kw = smartEval.parsed.keywords.joinToString(" ")
+                        searchIndex?.search(kw, playlists)
+                            ?: LibraryLogic.searchLibrary(kw, tracks, albums, artists, genres, folders, playlists)
+                    } else {
+                        SearchResults(query = trimmed)
+                    }
+                    baseNonSong.copy(query = trimmed, songs = smartEval.matchedTracks) to chips
+                } else {
+                    val classic = if (searchIndex != null) {
+                        searchIndex.search(trimmed, playlists)
+                    } else {
+                        LibraryLogic.searchLibrary(trimmed, tracks, albums, artists, genres, folders, playlists)
+                    }
+                    classic to chips
+                }
             }
         }
+        results = computedResults
+        smartChips = detectedChips
     }
 
     Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search songs, albums, artists, folders…") },
+            placeholder = { Text("Try \"favorites under 3m\" or search songs…") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -126,7 +150,34 @@ fun SearchScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         )
 
+        if (smartChips.isNotEmpty() && query.isNotBlank()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(smartChips, key = { it.label }) { chip ->
+                    FilterChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text(chip.label) }
+                    )
+                }
+            }
+        }
+
         if (query.isBlank()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(exampleSmartQueries) { suggestion ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { query = suggestion },
+                        label = { Text(suggestion) }
+                    )
+                }
+            }
             if (recentSearches.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
@@ -144,10 +195,10 @@ fun SearchScreen(
                     }
                 }
             } else {
-                EmptyStateView("Instant Offline Search", "Matches song titles, artists, albums, genres, folders, playlists, and personal tags.")
+                EmptyStateView("Smart Offline Search", "Matches titles, artists, genres, personal tags, and natural phrases like \"2010s rock\" or \"favorites under 3m\".")
             }
         } else if (results.isEmpty) {
-            EmptyStateView("No results for \"$query\"", "Try a shorter keyword or different spelling.")
+            EmptyStateView("No results for \"$query\"", "Try a shorter keyword, different spelling, or simpler filter.")
         } else {
             LazyColumn(contentPadding = PaddingValues(bottom = 180.dp)) {
                 if (results.songs.isNotEmpty()) {

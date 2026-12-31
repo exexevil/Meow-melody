@@ -171,6 +171,25 @@ object NavigationLogic {
         }
     }
 
+    /**
+     * Merges any newly introduced [NavDestinationId] entries (except [NavDestinationId.MORE])
+     * into a persisted [NavConfig] without disturbing existing ordering, custom labels, icons,
+     * primary-bar visibility, or default landing screen.
+     */
+    fun ensureAllDestinationsPresent(config: NavConfig): NavConfig {
+        val existingIds = config.items.mapTo(HashSet()) { it.id }
+        val defaultsById = NavConfig.defaultNavItems().associateBy { it.id }
+        val missing = NavDestinationId.entries.filter { it != NavDestinationId.MORE && it !in existingIds }
+        if (missing.isEmpty()) return config
+        var nextOrder = (config.items.maxOfOrNull { it.order } ?: -1) + 1
+        val merged = config.items.toMutableList()
+        for (id in missing) {
+            val base = defaultsById[id] ?: NavItemConfig(id = id, visibleInPrimary = false)
+            merged.add(base.copy(visibleInPrimary = false, order = nextOrder++))
+        }
+        return normalizeOrders(config.copy(items = merged.sortedBy { it.order }))
+    }
+
     private fun normalizeOrders(config: NavConfig): NavConfig {
         val reindexed = config.items.mapIndexed { idx, item -> item.copy(order = idx) }
         return config.copy(items = reindexed)

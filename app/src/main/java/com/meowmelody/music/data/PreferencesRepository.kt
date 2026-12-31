@@ -11,6 +11,7 @@ import com.meowmelody.music.domain.ColorPaletteConfig
 import com.meowmelody.music.domain.EqualizerProfile
 import com.meowmelody.music.domain.FullCustomizationState
 import com.meowmelody.music.domain.NavConfig
+import com.meowmelody.music.domain.NavigationLogic
 import com.meowmelody.music.domain.PillStyle
 import com.meowmelody.music.domain.PlayerLayoutStyle
 import com.meowmelody.music.domain.SortOrder
@@ -45,12 +46,13 @@ class PreferencesRepository(private val context: Context) {
 
     val customizationFlow: Flow<FullCustomizationState> = context.meowDataStore.data.map { prefs ->
         val raw = prefs[Keys.CUSTOMIZATION]
-        if (raw.isNullOrBlank()) {
+        val decoded = if (raw.isNullOrBlank()) {
             FullCustomizationState()
         } else {
             runCatching { json.decodeFromString<FullCustomizationState>(raw) }
                 .getOrElse { FullCustomizationState() }
         }
+        decoded.copy(navConfig = NavigationLogic.ensureAllDestinationsPresent(decoded.navConfig))
     }
 
     val customPresetsFlow: Flow<List<AppearancePreset>> = context.meowDataStore.data.map { prefs ->
@@ -132,10 +134,11 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun updateCustomization(transform: (FullCustomizationState) -> FullCustomizationState) {
         context.meowDataStore.edit { prefs ->
-            val current = prefs[Keys.CUSTOMIZATION]?.let {
+            val decoded = prefs[Keys.CUSTOMIZATION]?.let {
                 runCatching { json.decodeFromString<FullCustomizationState>(it) }.getOrNull()
             } ?: FullCustomizationState()
-            prefs[Keys.CUSTOMIZATION] = json.encodeToString(transform(current))
+            val normalized = decoded.copy(navConfig = NavigationLogic.ensureAllDestinationsPresent(decoded.navConfig))
+            prefs[Keys.CUSTOMIZATION] = json.encodeToString(transform(normalized))
         }
     }
 

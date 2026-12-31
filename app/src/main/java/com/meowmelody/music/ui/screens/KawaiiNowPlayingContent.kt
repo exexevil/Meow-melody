@@ -72,6 +72,7 @@ import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.core.Formatters
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.domain.DoubleTapArtworkAction
+import com.meowmelody.music.domain.GlobalBackgroundSettings
 import com.meowmelody.music.domain.PlaybackMetadataState
 import com.meowmelody.music.domain.PlaybackProgressState
 import com.meowmelody.music.domain.PlayerSettings
@@ -84,6 +85,7 @@ import com.meowmelody.music.ui.components.CustomSeekBar
 import com.meowmelody.music.ui.components.KawaiiCatMascot
 import com.meowmelody.music.ui.components.RatingStars
 import com.meowmelody.music.ui.components.VisualizerCanvas
+import com.meowmelody.music.ui.lighting.LightingFrameSpec
 import com.meowmelody.music.ui.theme.LocalKawaiiPalette
 import com.meowmelody.music.ui.theme.resolveKawaiiMotionConfig
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +113,8 @@ fun KawaiiNowPlayingContent(
     progressFlow: StateFlow<PlaybackProgressState>,
     lyrics: TrackLyrics?,
     playerCfg: PlayerSettings,
+    bgCfg: GlobalBackgroundSettings = GlobalBackgroundSettings(),
+    lightingSpec: LightingFrameSpec? = null,
     visualizerEngine: AudioVisualizerEngine,
     performanceProfile: PerformanceProfile,
     globalReducedMotion: Boolean,
@@ -288,7 +292,22 @@ fun KawaiiNowPlayingContent(
                         }
                     } else {
                         Box(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (bgCfg.artworkHaloEnabled && lightingSpec?.enabled == true) {
+                                        Modifier.background(
+                                            Brush.radialGradient(
+                                                colors = listOf(
+                                                    palette.pastelPink.copy(alpha = (lightingSpec.artworkHaloAlpha * 0.65f).coerceIn(0.08f, 0.34f)),
+                                                    palette.lavender.copy(alpha = (lightingSpec.secondaryGlowAlpha * 0.45f).coerceIn(0.04f, 0.22f)),
+                                                    Color.Transparent
+                                                )
+                                            ),
+                                            shape = RoundedCornerShape(36.dp)
+                                        )
+                                    } else Modifier
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(

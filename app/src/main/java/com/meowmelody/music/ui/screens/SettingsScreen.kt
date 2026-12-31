@@ -58,6 +58,7 @@ import com.meowmelody.music.BuildConfig
 import com.meowmelody.music.customization.LocalMeowAccent
 import com.meowmelody.music.customization.parseHexColor
 import com.meowmelody.music.data.PreferencesRepository
+import com.meowmelody.music.domain.AnimatedLightingMode
 import com.meowmelody.music.domain.AppearancePreset
 import com.meowmelody.music.domain.BackgroundColorSource
 import com.meowmelody.music.domain.FloatingButtonShape
@@ -78,7 +79,7 @@ private val accentSwatches = listOf(
 private enum class SettingsCategory(val label: String, val keywords: String) {
     ALL("All", ""),
     APPEARANCE("Appearance", "theme dark light amoled accent preset corner transparency"),
-    BACKGROUND("Background", "aurora flow ribbons nebula reactive artwork palette fps motion"),
+    BACKGROUND("Background & Lighting", "aurora flow ribbons nebula reactive artwork palette fps motion lighting glow halo battery saver"),
     PLAYER("Player & Visualizer", "now playing layout seek bar visualizer pcm fps"),
     FLOATING_BUTTON("Floating Button", "floating music button artwork ring shape opacity glow drag reset"),
     PLAYBACK("Playback & Audio", "equalizer eq gapless crossfade fade headphone speed pitch"),
@@ -289,13 +290,25 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Global Music-Reactive Background
-            if (shouldShow(SettingsCategory.BACKGROUND, "liquid aurora atmospheric flow ribbons nebula intensity opacity")) {
+            // 2. Global Music-Reactive Background & Coherent Lighting
+            if (shouldShow(SettingsCategory.BACKGROUND, "liquid aurora atmospheric flow ribbons nebula intensity opacity lighting halo glow battery saver")) {
                 item(key = "cat_background") {
                     val bg = customization.globalBackground
-                    SettingsCard("2. Global Reactive Background") {
-                        SettingsToggle("Enable Animated Background", bg.enabled) { v ->
+                    SettingsCard("2. Global Reactive Background & Lighting") {
+                        SettingsToggle("Enable Animated Background & Lighting", bg.enabled) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(enabled = v)) }
+                        }
+                        Text("Lighting Mode", style = MaterialTheme.typography.labelMedium)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(AnimatedLightingMode.entries) { lMode ->
+                                FilterChip(
+                                    selected = bg.lightingMode == lMode,
+                                    onClick = {
+                                        onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(lightingMode = lMode)) }
+                                    },
+                                    label = { Text(lMode.displayName) }
+                                )
+                            }
                         }
                         Text("Visual Style", style = MaterialTheme.typography.labelMedium)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -324,23 +337,32 @@ fun SettingsScreen(
                         SettingsToggle("Artwork Color Adaptation", bg.artworkColorAdaptation) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(artworkColorAdaptation = v)) }
                         }
+                        SettingsToggle("Now Playing Artwork Halo Glow", bg.artworkHaloEnabled) { v ->
+                            onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(artworkHaloEnabled = v)) }
+                        }
+                        SettingsSlider("Lighting Glow Intensity (${(bg.lightingIntensity * 100).toInt()}%)", bg.lightingIntensity, 0.1f..1.0f) { v ->
+                            onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(lightingIntensity = v)) }
+                        }
                         SettingsSlider("Music Reactivity (${(bg.intensity * 100).toInt()}%)", bg.intensity, 0.1f..1.0f) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(intensity = v)) }
                         }
                         SettingsSlider("Background Opacity (${(bg.opacity * 100).toInt()}%)", bg.opacity, 0.1f..0.85f) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(opacity = v)) }
                         }
-                        SettingsSlider("Target Frame Rate (${bg.targetFps} FPS)", bg.targetFps.toFloat(), 18f..30f) { v ->
+                        SettingsSlider("Target Frame Rate (${bg.targetFps.coerceIn(15, 45)} FPS)", bg.targetFps.coerceIn(15, 45).toFloat(), 15f..45f) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(targetFps = v.toInt())) }
+                        }
+                        SettingsToggle("Adapt to OS Battery Saver", bg.respectBatterySaver) { v ->
+                            onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(respectBatterySaver = v)) }
                         }
                         SettingsToggle("Low-Power Background Mode (<= 22 FPS)", bg.lowPowerMode) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(lowPowerMode = v)) }
                         }
-                        SettingsToggle("Static / Reduced Motion Background", bg.reducedMotion) { v ->
+                        SettingsToggle("Static / Reduced Motion Lighting", bg.reducedMotion) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(reducedMotion = v)) }
                         }
                         Text(
-                            "Shares the Media3 PCM FFT engine with zero microphone permission and pauses automatically in the background.",
+                            "Hardware-capped <= 45 FPS (<= 22 FPS on low-RAM phones), pauses peacefully on pause/background, and uses zero microphone permission.",
                             style = MaterialTheme.typography.labelSmall,
                             color = accent
                         )
