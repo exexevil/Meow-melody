@@ -141,4 +141,45 @@ class AnimatedLightingTest {
         val wb = sanitizedWhite and 0xFF
         assertTrue("Expected sanitized white to avoid harsh full saturation whiteout", wr + wg + wb < 720)
     }
+    @Test
+    fun `full performance bypasses device and battery saver caps but keeps reduced motion`() {
+        val fullPerformance = LightingMath.resolveLightingFrameSpec(
+            mode = AnimatedLightingMode.ENHANCED,
+            lightingIntensity = 0.8f,
+            backgroundEnabled = true,
+            baseOpacity = 0.5f,
+            isPlaying = true,
+            audioEnergy = 0.7f,
+            beatPulse = 0.6f,
+            deviceTier = DeviceTier.LOW_END,
+            requestedFps = 60,
+            lowPowerMode = true,
+            reducedMotion = false,
+            batterySaverActive = true,
+            respectBatterySaver = true,
+            fullPerformanceMode = true
+        )
+        assertTrue(fullPerformance.enabled)
+        assertFalse(fullPerformance.isStaticFallback)
+        assertEquals(60, fullPerformance.targetFps)
+
+        val reducedMotion = LightingMath.resolveLightingFrameSpec(
+            mode = AnimatedLightingMode.ENHANCED,
+            lightingIntensity = 0.8f,
+            backgroundEnabled = true,
+            baseOpacity = 0.5f,
+            isPlaying = true,
+            audioEnergy = 0.7f,
+            beatPulse = 0.6f,
+            deviceTier = DeviceTier.LOW_END,
+            requestedFps = 60,
+            lowPowerMode = true,
+            reducedMotion = true,
+            batterySaverActive = false,
+            respectBatterySaver = true,
+            fullPerformanceMode = true
+        )
+        assertTrue(reducedMotion.isStaticFallback)
+        assertEquals(0, reducedMotion.targetFps)
+    }
 }
