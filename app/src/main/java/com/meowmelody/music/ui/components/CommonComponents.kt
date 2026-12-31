@@ -369,6 +369,11 @@ fun VisualizerCanvas(
 ) {
     val reusablePath = remember { Path() }
     val fillPath = remember { Path() }
+    val frequencyFillBrush = remember(color) {
+        Brush.verticalGradient(
+            listOf(color.copy(alpha = 0.28f), color.copy(alpha = 0.02f))
+        )
+    }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -450,7 +455,7 @@ fun VisualizerCanvas(
                 fillPath.close()
                 drawPath(
                     path = fillPath,
-                    brush = Brush.verticalGradient(listOf(color.copy(alpha = 0.28f), color.copy(alpha = 0.02f)))
+                    brush = frequencyFillBrush
                 )
                 drawPath(
                     path = reusablePath,
