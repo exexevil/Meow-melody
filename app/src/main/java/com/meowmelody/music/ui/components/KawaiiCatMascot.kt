@@ -1,18 +1,13 @@
 package com.meowmelody.music.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -25,6 +20,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import com.meowmelody.music.ui.theme.advanceKawaiiLoopProgress
+import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -44,6 +41,7 @@ fun KawaiiCatMascot(
     beatPulseProvider: () -> Float,
     trackChangeKey: Long,
     animate: Boolean,
+    frameStepMs: Int,
     accentColor: Color,
     bowColor: Color,
     outlineColor: Color,
@@ -58,33 +56,42 @@ fun KawaiiCatMascot(
         hopAnim.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 280f))
     }
 
-    val phase: Float
-    val blinkCycle: Float
-    if (animate) {
-        val transition = rememberInfiniteTransition(label = "kawaii_cat_idle")
-        val animatedPhase by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2f * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (isPlaying) 1900 else 3400, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "kawaii_cat_phase"
-        )
-        val animatedBlink by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "kawaii_cat_blink"
-        )
-        phase = animatedPhase
-        blinkCycle = animatedBlink
-    } else {
-        phase = 0f
-        blinkCycle = 0f
+    val phaseProgress = remember { mutableFloatStateOf(0f) }
+    val blinkProgress = remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(animate, isPlaying, frameStepMs) {
+        if (!animate || frameStepMs <= 0) {
+            phaseProgress.floatValue = 0f
+            blinkProgress.floatValue = 0f
+            return@LaunchedEffect
+        }
+
+        val frameIntervalNs = frameStepMs.coerceAtLeast(16).toLong() * 1_000_000L
+        val phaseDurationMs = if (isPlaying) 1900 else 3400
+        var lastFrameNs = 0L
+        while (isActive) {
+            withFrameNanos { frameTimeNs ->
+                if (lastFrameNs == 0L) {
+                    lastFrameNs = frameTimeNs
+                } else {
+                    val elapsedNs = (frameTimeNs - lastFrameNs).coerceAtLeast(0L)
+                    if (elapsedNs >= frameIntervalNs) {
+                        val boundedElapsedNs = elapsedNs.coerceAtMost(frameIntervalNs * 3L)
+                        phaseProgress.floatValue = advanceKawaiiLoopProgress(
+                            phaseProgress.floatValue,
+                            boundedElapsedNs,
+                            phaseDurationMs
+                        )
+                        blinkProgress.floatValue = advanceKawaiiLoopProgress(
+                            blinkProgress.floatValue,
+                            boundedElapsedNs,
+                            4200
+                        )
+                        lastFrameNs = frameTimeNs
+                    }
+                }
+            }
+        }
     }
 
     Canvas(modifier = modifier) {
@@ -92,6 +99,10 @@ fun KawaiiCatMascot(
         val h = size.height
         val s = minOf(w, h)
         if (s <= 0f) return@Canvas
+
+        // Read animation state only during drawing, not during composition.
+        val phase = phaseProgress.floatValue * (2f * PI).toFloat()
+        val blinkCycle = blinkProgress.floatValue
 
         val beat = if (animate && isPlaying) beatPulseProvider().coerceIn(0f, 1f) else 0f
         val bobY = if (animate) {

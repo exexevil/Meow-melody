@@ -1,12 +1,6 @@
 package com.meowmelody.music.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,7 +46,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +85,8 @@ import com.meowmelody.music.ui.lighting.LightingFrameSpec
 import com.meowmelody.music.ui.theme.LocalKawaiiPalette
 import com.meowmelody.music.ui.theme.resolveKawaiiMotionConfig
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import com.meowmelody.music.ui.theme.advanceKawaiiLoopProgress
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -192,6 +190,7 @@ fun KawaiiNowPlayingContent(
             seeds = seeds,
             animateClouds = motionCfg.animateClouds,
             animateParticles = motionCfg.animateParticles && metadataState.isPlaying,
+            frameStepMs = motionCfg.frameStepMs,
             beatPulseProvider = { featuresState.value.beatPulse },
             cloudColor = palette.cloudColor,
             heartColor = palette.heartColor,
@@ -366,6 +365,7 @@ fun KawaiiNowPlayingContent(
                                 beatPulseProvider = { featuresState.value.beatPulse },
                                 trackChangeKey = track.id,
                                 animate = motionCfg.animateMascot,
+                                frameStepMs = motionCfg.frameStepMs,
                                 accentColor = palette.babyBlue,
                                 bowColor = palette.pastelPink,
                                 outlineColor = palette.inkPrimary,
@@ -584,6 +584,7 @@ private fun KawaiiAmbientLayer(
     seeds: List<KawaiiParticleSeed>,
     animateClouds: Boolean,
     animateParticles: Boolean,
+    frameStepMs: Int,
     beatPulseProvider: () -> Float,
     cloudColor: Color,
     heartColor: Color,
@@ -593,26 +594,39 @@ private fun KawaiiAmbientLayer(
     mintColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val progress: Float
-    if (animateClouds || animateParticles) {
-        val transition = rememberInfiniteTransition(label = "kawaii_ambient")
-        val p by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "kawaii_ambient_t"
-        )
-        progress = p
-    } else {
-        progress = 0f
+    val progressState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animateClouds, animateParticles, frameStepMs) {
+        if ((!animateClouds && !animateParticles) || frameStepMs <= 0) {
+            progressState.floatValue = 0f
+            return@LaunchedEffect
+        }
+
+        val frameIntervalNs = frameStepMs.coerceAtLeast(16).toLong() * 1_000_000L
+        var lastFrameNs = 0L
+        while (isActive) {
+            withFrameNanos { frameTimeNs ->
+                if (lastFrameNs == 0L) {
+                    lastFrameNs = frameTimeNs
+                } else {
+                    val elapsedNs = (frameTimeNs - lastFrameNs).coerceAtLeast(0L)
+                    if (elapsedNs >= frameIntervalNs) {
+                        val boundedElapsedNs = elapsedNs.coerceAtMost(frameIntervalNs * 3L)
+                        progressState.floatValue = advanceKawaiiLoopProgress(
+                            progressState.floatValue,
+                            boundedElapsedNs,
+                            12_000
+                        )
+                        lastFrameNs = frameTimeNs
+                    }
+                }
+            }
+        }
     }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        val progress = progressState.floatValue
         val beatBoost = 1f + beatPulseProvider().coerceIn(0f, 1f) * 0.22f
         val cloudDrift = if (animateClouds) sin(progress * 2f * PI.toFloat()) * w * 0.04f else 0f
 

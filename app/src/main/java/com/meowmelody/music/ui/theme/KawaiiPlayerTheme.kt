@@ -94,7 +94,7 @@ fun resolveKawaiiMotionConfig(
             animateClouds = true,
             animateParticles = true,
             animateMascot = true,
-            frameStepMs = 16
+            frameStepMs = 22
         )
     }
 }
@@ -112,4 +112,21 @@ fun KawaiiPlayerTheme(content: @Composable () -> Unit) {
             content = content
         )
     }
+}
+
+
+/**
+ * Advances a normalized looping animation by elapsed time instead of a fixed amount per frame.
+ * The same duration therefore produces the same motion speed at different device frame budgets.
+ */
+internal fun advanceKawaiiLoopProgress(
+    currentProgress: Float,
+    elapsedNanos: Long,
+    durationMs: Int
+): Float {
+    if (durationMs <= 0) return 0f
+    val durationNanos = durationMs.toLong() * 1_000_000L
+    val next = currentProgress.coerceIn(0f, 1f).toDouble() +
+        elapsedNanos.coerceAtLeast(0L).toDouble() / durationNanos.toDouble()
+    return (next % 1.0).toFloat()
 }
