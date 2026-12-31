@@ -109,6 +109,7 @@ class AudioVisualizerEngine {
     private val crossfadeDeckActive = AtomicBoolean(false)
     private val activeBandCount = AtomicInteger(VisualizerFrame.DEFAULT_BAND_COUNT)
     private val targetFps = AtomicInteger(36)
+    private val maxTargetFps = AtomicInteger(45)
     @Volatile
     private var sensitivity = 1.0f
     @Volatile
@@ -145,12 +146,19 @@ class AudioVisualizerEngine {
         barCount: Int,
         sensitivity: Float,
         targetFps: Int,
-        lowPower: Boolean
+        lowPower: Boolean,
+        fullPerformanceMode: Boolean = false
     ) {
         this.isEnabled.set(enabled)
         this.activeBandCount.set(barCount.coerceIn(8, MAX_BANDS))
         this.sensitivity = sensitivity.coerceIn(0.3f, 2.8f)
-        val cappedFps = if (lowPower) targetFps.coerceAtMost(24) else targetFps.coerceIn(18, 45)
+        val frameLimit = if (fullPerformanceMode) 60 else 45
+        maxTargetFps.set(frameLimit)
+        val cappedFps = when {
+            fullPerformanceMode -> targetFps.coerceIn(18, frameLimit)
+            lowPower -> targetFps.coerceAtMost(24)
+            else -> targetFps.coerceIn(18, frameLimit)
+        }
         this.targetFps.set(cappedFps)
         if (!enabled && !hasActiveConsumer()) {
             setStatus(VisualizerStatus.IDLE)
@@ -316,9 +324,11 @@ class AudioVisualizerEngine {
                 if (curMask == 0) break
 
                 val onlyBackground = curMask == VisualizerConsumer.GLOBAL_BACKGROUND.mask
-                val baseFps = targetFps.get().coerceIn(18, 45)
-                val effectiveFps = if (onlyBackground) minOf(baseFps, 26) else baseFps
-                val intervalMs = (1000L / effectiveFps).coerceAtLeast(22L)
+                val frameLimit = maxTargetFps.get().coerceIn(18, 60)
+                val baseFps = targetFps.get().coerceIn(18, frameLimit)
+                val effectiveFps = if (onlyBackground && frameLimit <= 45) minOf(baseFps, 26) else baseFps
+                val minimumFrameIntervalMs = if (frameLimit > 45) 16L else 22L
+                val intervalMs = (1000L / effectiveFps).coerceAtLeast(minimumFrameIntervalMs)
 
                 val bands = activeBandCount.get().coerceIn(8, MAX_BANDS)
                 if (bands != lastBandCount) {
