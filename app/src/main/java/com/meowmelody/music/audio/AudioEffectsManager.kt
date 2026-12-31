@@ -196,8 +196,11 @@ class AudioEffectsManager(context: Context) {
         presetReverb = null
     }
 
-    fun release() {
-        runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+    /**
+     * Detaches effects from the current ExoPlayer audio session without unregistering the
+     * application-lifetime output-device callback. The manager can attach to a later session.
+     */
+    fun detachFromSession() {
         releaseEffects()
         activeSessionId = 0
         _hardwareState.value = _hardwareState.value.copy(
@@ -208,5 +211,11 @@ class AudioEffectsManager(context: Context) {
             loudnessSupported = false,
             reverbSupported = false
         )
+    }
+
+    /** Final application-scope cleanup. Call only when the manager itself is no longer used. */
+    fun release() {
+        runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+        detachFromSession()
     }
 }
