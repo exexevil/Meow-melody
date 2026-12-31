@@ -16,6 +16,7 @@ import com.meowmelody.music.data.TrackEntity
 import com.meowmelody.music.domain.LibraryScanState
 import com.meowmelody.music.domain.SyncLogic
 import com.meowmelody.music.domain.SyncVolumeState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -78,6 +79,9 @@ class MediaStoreScanner(
             } else {
                 syncLegacy(forceFullRescan, cachedTrackCount, excludedPrefixes)
             }
+        } catch (cancelled: CancellationException) {
+            // Preserve structured concurrency: cancellation must reach the caller.
+            throw cancelled
         } catch (err: Exception) {
             _scanState.value = LibraryScanState(
                 isScanning = false,
