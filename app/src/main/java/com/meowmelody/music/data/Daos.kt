@@ -21,6 +21,37 @@ interface TrackDao {
     @Query("SELECT id, dateModifiedSec FROM tracks")
     suspend fun getAllTrackTimestamps(): List<TrackTimestampRow>
 
+    @Query("SELECT * FROM tracks WHERE id = :trackId LIMIT 1")
+    suspend fun getTrackById(trackId: Long): TrackEntity?
+
+    @Query("""
+        SELECT tracks.* FROM tracks
+        LEFT JOIN track_metadata_override AS meta ON meta.trackId = tracks.id
+        WHERE COALESCE(meta.isHidden, 0) = 0
+        ORDER BY tracks.title COLLATE NOCASE ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getVisibleTracksPage(limit: Int, offset: Int): List<TrackEntity>
+
+    @Query("""
+        SELECT tracks.* FROM tracks
+        LEFT JOIN track_metadata_override AS meta ON meta.trackId = tracks.id
+        WHERE COALESCE(meta.isFavorite, 0) = 1
+          AND COALESCE(meta.isHidden, 0) = 0
+        ORDER BY tracks.title COLLATE NOCASE ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getFavoriteTracksPage(limit: Int, offset: Int): List<TrackEntity>
+
+    @Query("""
+        SELECT tracks.* FROM tracks
+        LEFT JOIN track_metadata_override AS meta ON meta.trackId = tracks.id
+        WHERE COALESCE(meta.isHidden, 0) = 0
+        ORDER BY tracks.dateAddedSec DESC, tracks.title COLLATE NOCASE ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getRecentlyAddedTracksPage(limit: Int, offset: Int): List<TrackEntity>
+
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun getTrackCount(): Int
 
@@ -35,6 +66,9 @@ interface TrackDao {
 
     @Query("SELECT * FROM track_metadata_override WHERE trackId = :trackId")
     suspend fun getUserMeta(trackId: Long): TrackUserMetaEntity?
+
+    @Query("SELECT * FROM track_metadata_override WHERE trackId IN (:trackIds)")
+    suspend fun getUserMetaByTrackIds(trackIds: List<Long>): List<TrackUserMetaEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)

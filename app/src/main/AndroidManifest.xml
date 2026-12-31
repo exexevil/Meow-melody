@@ -46,6 +46,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Required for legacy Android Auto / Assistant voice-search launch requests. -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
             <!-- Handle opening local audio files from file managers -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

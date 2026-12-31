@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
@@ -33,6 +34,9 @@ import com.google.common.util.concurrent.SettableFuture
 import com.meowmelody.music.MainActivity
 import com.meowmelody.music.MeowMelodyApp
 import com.meowmelody.music.audio.AudioVisualizerEngine
+import com.meowmelody.music.ai.SmartLocalSearchParser
+import com.meowmelody.music.data.TrackUserMetaEntity
+import com.meowmelody.music.data.toDomain
 import com.meowmelody.music.audio.BalanceAndMonoAudioProcessor
 import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.domain.PlaybackPrefs
@@ -64,7 +68,7 @@ import kotlinx.coroutines.launch
  *   whenever no visualizer consumer is active.
  * - Explicit [PlaybackHelpers.CrossfadeStateMachine] with cancellation-safe `finally` cleanup.
  * - Meaningful listening threshold via [PlaybackHelpers.PlayCountTracker] (ignores rapid skips).
- * - Media3 1.5.1 playback resumption with saved-queue restoration.
+ * - Media3 playback resumption with saved-queue restoration and offline voice-search resolution.
  * - Bounded-retry error handling with user-friendly error messages via [PlaybackServiceBridge].
  * - Debounced active queue snapshot persistence in Room.
  */
@@ -90,6 +94,7 @@ class PlaybackService : MediaLibraryService() {
     private var activeCrossfadeJob: Job? = null
     private var playCountTickerJob: Job? = null
     private var snapshotSaveJob: Job? = null
+    private var queuePositionSnapshotJob: Job? = null
 
     private var currentPrefs = PlaybackPrefs()
     private var sleepVolumeScale = 1f
@@ -160,6 +165,9 @@ class PlaybackService : MediaLibraryService() {
                 if (audioSessionId > 0) {
                     container.audioEffectsManager.attachToSession(audioSessionId)
                     PlaybackServiceBridge.updateAudioSessionId(audioSessionId)
+                } else {
+                    container.audioEffectsManager.detachFromSession()
+                    PlaybackServiceBridge.updateAudioSessionId(0)
                 }
             }
 
@@ -167,8 +175,14 @@ class PlaybackService : MediaLibraryService() {
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     cancelActiveCrossfade("manual_transition")
                 }
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                // A repeat transition is still a completed track boundary: end-of-track
+                // and track-count sleep timers must advance even in repeat-one/repeat-all mode.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+                ) {
                     sleepTimerManager.notifyTrackTransition()
+                }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     // When gapless is explicitly disabled, perform a crisp reset fade boundary
                     if (!currentPrefs.gaplessPlayback && currentPrefs.crossfadeDurationMs <= 0 && !crossfadeMachine.isActive) {
                         animatePlayerVolume(from = 0.0f, to = 1f, durationMs = 220)
@@ -226,7 +240,13 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                if (playbackState == Player.STATE_ENDED) {
+                    // The final item in a non-repeating playlist reaches STATE_ENDED without
+                    // transitioning to another MediaItem, so account for its completed boundary.
+                    sleepTimerManager.notifyTrackTransition()
+                    cancelActiveCrossfade("playback_ended")
+                    stopPlayCountTicker()
+                } else if (playbackState == Player.STATE_IDLE) {
                     cancelActiveCrossfade("playback_stopped")
                     stopPlayCountTicker()
                 }
@@ -238,6 +258,7 @@ class PlaybackService : MediaLibraryService() {
                     hasPausedOnceThisSession = true
                     cancelActiveCrossfade("paused")
                     stopPlayCountTicker()
+                    stopQueuePositionSnapshotTicker()
                     scheduleQueueSnapshotSave()
                 } else {
                     PlaybackServiceBridge.clearError()
@@ -250,6 +271,7 @@ class PlaybackService : MediaLibraryService() {
                         animatePlayerVolume(from = 0.08f, to = 1f, durationMs = fadeMs)
                     }
                     startPlayCountTicker(container)
+                    startQueuePositionSnapshotTicker()
                     scheduleCrossfadeMonitor()
                 }
                 updateWidgetsFromPlayer()
@@ -366,16 +388,46 @@ class PlaybackService : MediaLibraryService() {
         playCountTickerJob = null
     }
 
+    private fun startQueuePositionSnapshotTicker() {
+        if (queuePositionSnapshotJob?.isActive == true) return
+        queuePositionSnapshotJob = serviceScope.launch {
+            while (isActive && player.isPlaying) {
+                delay(QUEUE_POSITION_SNAPSHOT_INTERVAL_MS)
+                if (player.isPlaying) scheduleQueueSnapshotSave()
+            }
+        }
+    }
+
+    private fun stopQueuePositionSnapshotTicker() {
+        queuePositionSnapshotJob?.cancel()
+        queuePositionSnapshotJob = null
+    }
+
     private fun scheduleQueueSnapshotSave() {
         snapshotSaveJob?.cancel()
         snapshotSaveJob = serviceScope.launch {
             delay(800L)
-            if (!::player.isInitialized || player.mediaItemCount == 0) return@launch
-            val ids = ArrayList<Long>(player.mediaItemCount)
-            for (i in 0 until player.mediaItemCount) {
-                player.getMediaItemAt(i).mediaId.toLongOrNull()?.let { ids.add(it) }
+            if (!::player.isInitialized) return@launch
+
+            val itemCount = player.mediaItemCount
+            if (itemCount == 0) {
+                queueRepository.clearActiveSnapshot()
+                return@launch
             }
-            if (ids.isEmpty()) return@launch
+
+            val ids = ArrayList<Long>(itemCount)
+            for (i in 0 until itemCount) {
+                player.getMediaItemAt(i).mediaId.toLongOrNull()?.let(ids::add)
+            }
+
+            // A snapshot must represent the entire queue in the same index order.
+            // Partial snapshots (e.g. external content URIs mixed with library tracks)
+            // would otherwise restore a different queue and a wrong current-track index.
+            if (ids.size != itemCount) {
+                queueRepository.clearActiveSnapshot()
+                return@launch
+            }
+
             val idx = player.currentMediaItemIndex.coerceIn(0, ids.lastIndex)
             val pos = player.currentPosition.coerceAtLeast(0L)
             val shuffled = player.shuffleModeEnabled
@@ -652,9 +704,9 @@ class PlaybackService : MediaLibraryService() {
         val saved = queueRepository.getQueueById(queueId) ?: return null
         if (saved.trackIds.isEmpty()) return null
         val allTracks = container.database.trackDao().getAllTracks().associateBy { it.id }
-        val items = saved.trackIds.mapNotNull { id ->
-            val entity = allTracks[id] ?: return@mapNotNull null
-            MediaItem.Builder()
+        val indexedItems = saved.trackIds.mapIndexedNotNull { index, id ->
+            val entity = allTracks[id] ?: return@mapIndexedNotNull null
+            index to MediaItem.Builder()
                 .setMediaId(entity.id.toString())
                 .setUri(Uri.parse(entity.contentUri))
                 .setMediaMetadata(
@@ -669,12 +721,21 @@ class PlaybackService : MediaLibraryService() {
                 )
                 .build()
         }
-        if (items.isEmpty()) return null
-        val safeIdx = saved.currentIndex.coerceIn(0, items.lastIndex)
-        return MediaSession.MediaItemsWithStartPosition(
-            items,
-            safeIdx,
+        if (indexedItems.isEmpty()) return null
+
+        // Missing tracks compact the restored list. Preserve the intended current track when
+        // possible; otherwise resume from the next available item (or the last one) at position 0.
+        val startEntry = indexedItems.indexOfFirst { it.first >= saved.currentIndex }
+            .takeIf { it >= 0 } ?: indexedItems.lastIndex
+        val startPositionMs = if (indexedItems[startEntry].first == saved.currentIndex) {
             saved.currentPositionMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return MediaSession.MediaItemsWithStartPosition(
+            indexedItems.map { it.second },
+            startEntry,
+            startPositionMs
         )
     }
 
@@ -684,13 +745,22 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-                .add(SessionCommand(CMD_SET_SLEEP_TIMER, Bundle.EMPTY))
-                .add(SessionCommand(CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY))
-                .add(SessionCommand(CMD_FADE_PAUSE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_SET_AUDIO_BALANCE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_RESTORE_QUEUE, Bundle.EMPTY))
+            // Keep standard media controls available to Android Auto, Bluetooth and
+            // other legitimate media controllers, but reserve app-specific commands for
+            // this application's own MediaController. In particular, third-party clients
+            // must not be able to restore private saved queues or alter local playback DSP.
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .buildUpon()
+                .apply {
+                    if (controller.packageName == packageName) {
+                        add(SessionCommand(CMD_SET_SLEEP_TIMER, Bundle.EMPTY))
+                        add(SessionCommand(CMD_CANCEL_SLEEP_TIMER, Bundle.EMPTY))
+                        add(SessionCommand(CMD_FADE_PAUSE, Bundle.EMPTY))
+                        add(SessionCommand(CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY))
+                        add(SessionCommand(CMD_SET_AUDIO_BALANCE, Bundle.EMPTY))
+                        add(SessionCommand(CMD_RESTORE_QUEUE, Bundle.EMPTY))
+                    }
+                }
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
@@ -731,6 +801,11 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle
         ): ListenableFuture<SessionResult> {
+            if (controller.packageName != packageName) {
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED)
+                )
+            }
             when (customCommand.customAction) {
                 CMD_SET_SLEEP_TIMER -> {
                     val modeName = args.getString(EXTRA_TIMER_MODE, SleepTimerMode.DURATION.name)
@@ -803,21 +878,47 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            return Futures.immediateFuture(
-                runCatching {
+            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val trackDao = (application as MeowMelodyApp).container.database.trackDao()
                     val items = when (parentId) {
                         ROOT_ID -> listOf(
                             browsableNode(NODE_SONGS, "Songs"),
                             browsableNode(NODE_FAVORITES, "Favorites"),
                             browsableNode(NODE_RECENT, "Recently Added")
                         )
+                        NODE_SONGS, NODE_FAVORITES, NODE_RECENT -> {
+                            val safePageSize = pageSize.coerceIn(1, MAX_BROWSER_PAGE_SIZE)
+                            val offset = page.coerceAtLeast(0).toLong() * safePageSize
+                            if (offset > Int.MAX_VALUE) {
+                                emptyList()
+                            } else {
+                                val pageTracks = when (parentId) {
+                                    NODE_SONGS -> trackDao.getVisibleTracksPage(safePageSize, offset.toInt())
+                                    NODE_FAVORITES -> trackDao.getFavoriteTracksPage(safePageSize, offset.toInt())
+                                    else -> trackDao.getRecentlyAddedTracksPage(safePageSize, offset.toInt())
+                                }
+                                val metadataById: Map<Long, TrackUserMetaEntity> = if (pageTracks.isEmpty()) {
+                                    emptyMap()
+                                } else {
+                                    trackDao.getUserMetaByTrackIds(pageTracks.map { it.id })
+                                        .associateBy { it.trackId }
+                                }
+                                pageTracks.mapNotNull { entity ->
+                                    val track = entity.toDomain(metadataById[entity.id])
+                                    track.takeUnless { it.isHidden }?.let { entity.toMediaItem(it) }
+                                }
+                            }
+                        }
                         else -> emptyList()
                     }
-                    LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
-                }.getOrElse {
-                    LibraryResult.ofItemList(ImmutableList.of(), params)
+                    future.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                } catch (error: Exception) {
+                    future.setException(error)
                 }
-            )
+            }
+            return future
         }
 
         override fun onAddMediaItems(
@@ -825,7 +926,142 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<MutableList<MediaItem>> {
-            return Futures.immediateFuture(mediaItems)
+            val future = SettableFuture.create<MutableList<MediaItem>>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    future.set(resolveRequestedMediaItems(mediaItems))
+                } catch (error: Exception) {
+                    future.setException(error)
+                }
+            }
+            return future
+        }
+
+        /**
+         * Media3 forwards legacy playFromSearch requests through onAddMediaItems with
+         * RequestMetadata.searchQuery/extras. Resolve those requests from the already-indexed
+         * Room library; never access the network or trigger a full MediaStore scan here.
+         */
+        private suspend fun resolveRequestedMediaItems(
+            requestedItems: List<MediaItem>
+        ): MutableList<MediaItem> {
+            val trackDao = (application as MeowMelodyApp).container.database.trackDao()
+            val resolved = mutableListOf<MediaItem>()
+
+            for (requested in requestedItems) {
+                val searchQuery = buildVoiceSearchQuery(requested)
+                if (searchQuery.isNotBlank()) {
+                    val entities = trackDao.getAllTracks()
+                    val userMetaById = trackDao.getAllUserMeta().associateBy { it.trackId }
+                    val visibleTracks = entities.mapNotNull { entity ->
+                        entity.toDomain(userMetaById[entity.id]).takeUnless { it.isHidden }
+                    }
+                    val parsed = SmartLocalSearchParser.parse(searchQuery)
+                    val evaluation = SmartLocalSearchParser.evaluate(searchQuery, visibleTracks)
+                    val matches = if (parsed.keywords.isEmpty() && !parsed.hasStructuredFilters) {
+                        visibleTracks.sortedWith(
+                            compareByDescending<com.meowmelody.music.domain.Track> { it.lastPlayedMs }
+                                .thenByDescending { it.dateAddedSec }
+                        )
+                    } else {
+                        evaluation.matchedTracks
+                    }
+                    val entitiesById = entities.associateBy { it.id }
+                    matches.take(MAX_VOICE_SEARCH_RESULTS).forEach { track ->
+                        val entity = entitiesById[track.id] ?: return@forEach
+                        resolved += entity.toMediaItem(track)
+                    }
+                    continue
+                }
+
+                // Items returned by our browse tree already carry a valid local URI; do not
+                // reinterpret their display metadata as a fresh voice-search query.
+                if (requested.localConfiguration != null) {
+                    resolved += requested
+                    continue
+                }
+
+                // A browser/controller may send a media ID without a playback URI.
+                val mediaId = requested.mediaId.toLongOrNull()
+                if (mediaId != null) {
+                    val entity = trackDao.getTrackById(mediaId)
+                    if (entity != null) {
+                        val meta = trackDao.getUserMeta(mediaId)
+                        if (meta?.isHidden != true) {
+                            resolved += entity.toMediaItem(entity.toDomain(meta))
+                        }
+                    }
+                    continue
+                }
+
+                // Legacy controllers may pass a URI only as request metadata; promote it to
+                // the player URI when no local configuration was supplied.
+                val requestedUri = requested.requestMetadata.mediaUri
+                if (requestedUri != null) {
+                    resolved += requested.buildUpon().setUri(requestedUri).build()
+                }
+            }
+
+            return resolved
+        }
+
+        private fun buildVoiceSearchQuery(item: MediaItem): String {
+            // Prefer Media3's original natural-language query. Combining it with structured
+            // title/artist fields can duplicate keywords and unintentionally narrow the search.
+            item.requestMetadata.searchQuery
+                ?.trim()
+                ?.takeIf(String::isNotEmpty)
+                ?.let { return it }
+
+            val extras = item.requestMetadata.extras
+            val structuredQuery = listOfNotNull(
+                extras?.getString(MediaStore.EXTRA_MEDIA_TITLE),
+                extras?.getString(MediaStore.EXTRA_MEDIA_ARTIST),
+                extras?.getString(MediaStore.EXTRA_MEDIA_ALBUM),
+                extras?.getString(MediaStore.EXTRA_MEDIA_GENRE)
+            )
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .distinct()
+                .joinToString(" ")
+            if (structuredQuery.isNotEmpty()) return structuredQuery
+
+            // A numeric mediaId is an exact library lookup request, not a free-text search.
+            // Prefer resolving it directly below rather than accidentally matching its title.
+            if (item.mediaId.toLongOrNull() != null) return ""
+
+            // Metadata on an already-playable item describes that item, not a search request.
+            if (item.localConfiguration != null) return ""
+
+            return listOfNotNull(
+                item.mediaMetadata.title?.toString(),
+                item.mediaMetadata.artist?.toString(),
+                item.mediaMetadata.albumTitle?.toString()
+            )
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .distinct()
+                .joinToString(" ")
+        }
+
+        private fun com.meowmelody.music.data.TrackEntity.toMediaItem(
+            track: com.meowmelody.music.domain.Track
+        ): MediaItem {
+            return MediaItem.Builder()
+                .setMediaId(id.toString())
+                .setUri(Uri.parse(contentUri))
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
+                        .setAlbumArtist(track.albumArtist.ifBlank { track.artist })
+                        .setGenre(track.genre)
+                        .setArtworkUri(track.artworkUri?.let { Uri.parse(it) })
+                        .setIsPlayable(true)
+                        .build()
+                )
+                .build()
         }
 
         private fun browsableNode(id: String, title: String): MediaItem {
@@ -848,9 +1084,12 @@ class PlaybackService : MediaLibraryService() {
         cancelActiveCrossfade("service_destroy")
         fadeJob?.cancel()
         stopPlayCountTicker()
+        stopQueuePositionSnapshotTicker()
         snapshotSaveJob?.cancel()
         sleepTimerManager.cancel()
         visualizerEngine.stop()
+        container.audioEffectsManager.detachFromSession()
+        PlaybackServiceBridge.updateAudioSessionId(0)
         crossfadeDeckPlayer?.release()
         crossfadeDeckPlayer = null
         mediaLibrarySession?.release()
@@ -867,6 +1106,9 @@ class PlaybackService : MediaLibraryService() {
         const val NODE_RECENT = "meow_recent"
 
         const val MAX_CONSECUTIVE_ERRORS = 3
+        private const val MAX_VOICE_SEARCH_RESULTS = 50
+        private const val MAX_BROWSER_PAGE_SIZE = 100
+        private const val QUEUE_POSITION_SNAPSHOT_INTERVAL_MS = 15_000L
 
         const val ACTION_WIDGET_PLAY_PAUSE = "com.meowmelody.music.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.meowmelody.music.WIDGET_NEXT"

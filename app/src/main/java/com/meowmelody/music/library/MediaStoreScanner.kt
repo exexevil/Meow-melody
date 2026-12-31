@@ -57,9 +57,9 @@ class MediaStoreScanner(
     suspend fun syncIfNeeded(): Result<Int> = scanLibrary(forceFullRescan = false)
 
     suspend fun scanLibrary(forceFullRescan: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
-        if (!scanMutex.tryLock()) {
-            return@withContext Result.success(0)
-        }
+        // Do not silently drop a requested full rescan when another incremental scan is active.
+        // In particular, folder-filter changes do not alter MediaStore generations.
+        scanMutex.lock()
         try {
             val excludedPrefixes = database.extrasDao().getExcludedFolders()
                 .map { it.trimEnd('/').lowercase() }
@@ -253,7 +253,9 @@ class MediaStoreScanner(
         val activeIds = HashSet<Long>(existingTimestamps.size.coerceAtLeast(128))
         var upsertedCount = 0
 
-        context.contentResolver.query(collection, projection, selection, null, null)?.use { cursor ->
+        val scanCursor = context.contentResolver.query(collection, projection, selection, null, null)
+            ?: throw IllegalStateException("MediaStore returned no cursor while scanning the audio library")
+        scanCursor.use { cursor ->
             val cols = CursorCols.from(cursor)
             val total = cursor.count
             var idx = 0
@@ -349,7 +351,9 @@ class MediaStoreScanner(
             }
         }.toTypedArray()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > 0"
-        context.contentResolver.query(collection, projection, selection, null, null)?.use { cursor ->
+        val activeCursor = context.contentResolver.query(collection, projection, selection, null, null)
+            ?: throw IllegalStateException("MediaStore returned no cursor while reconciling volume $volumeName")
+        activeCursor.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
             val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -382,7 +386,9 @@ class MediaStoreScanner(
     ): Int {
         val batch = ArrayList<TrackEntity>(UPSERT_BATCH_SIZE)
         var upserted = 0
-        context.contentResolver.query(collection, projection, selection, selectionArgs, null)?.use { cursor ->
+        val scanCursor = context.contentResolver.query(collection, projection, selection, selectionArgs, null)
+            ?: throw IllegalStateException("MediaStore returned no cursor while indexing volume $volumeName")
+        scanCursor.use { cursor ->
             val cols = CursorCols.from(cursor)
             val total = cursor.count
             var index = 0
