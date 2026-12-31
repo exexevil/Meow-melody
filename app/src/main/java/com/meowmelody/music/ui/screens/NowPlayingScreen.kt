@@ -195,27 +195,8 @@ fun NowPlayingScreen(
     }
 
     val wantsLiveVisualizer = playerCfg.visualizer.enabled && !showLyrics
-    val effectiveFps = minOf(playerCfg.visualizer.targetFps, performanceProfile.visualizerTargetFps)
 
-    // Configure engine parameters only when settings or performance tier change
-    LaunchedEffect(
-        playerCfg.visualizer.enabled,
-        playerCfg.visualizer.barCount,
-        playerCfg.visualizer.sensitivity,
-        effectiveFps,
-        playerCfg.visualizer.lowPowerMode,
-        performanceProfile.fullPerformanceMode
-    ) {
-        visualizerEngine.configure(
-            enabled = playerCfg.visualizer.enabled,
-            barCount = playerCfg.visualizer.barCount,
-            sensitivity = playerCfg.visualizer.sensitivity,
-            targetFps = effectiveFps,
-            lowPower = playerCfg.visualizer.lowPowerMode && !performanceProfile.fullPerformanceMode,
-            fullPerformanceMode = performanceProfile.fullPerformanceMode
-        )
-    }
-
+    // The shared engine is configured at the app root so this screen only controls visibility/demand.
     // Activate Media3 PCM capture (and disable audio offload) strictly while visible & active
     DisposableEffect(wantsLiveVisualizer, metadataState.isPlaying) {
         val active = wantsLiveVisualizer
