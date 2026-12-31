@@ -62,6 +62,21 @@ object SyncLogic {
     }
 
     /**
+     * Immutable snapshot of cached track IDs captured before an API 26-29 full scan.
+     * The scan upserts rows before stale reconciliation, so querying Room afterwards would
+     * lose the IDs of files that disappeared from MediaStore during the scan.
+     */
+    class LegacyScanSnapshot private constructor(private val cachedTrackIds: List<Long>) {
+        fun findStaleIds(activeTrackIds: Set<Long>): List<Long> =
+            SyncLogic.findStaleTrackIdsForVolume(cachedTrackIds, activeTrackIds)
+
+        companion object {
+            fun capture(cachedTrackIds: Collection<Long>): LegacyScanSnapshot =
+                LegacyScanSnapshot(cachedTrackIds.toList())
+        }
+    }
+
+    /**
      * Splits [ids] into SQLite-safe deletion batches so `WHERE id IN (...)` never exceeds variable limits.
      */
     fun chunkIdsForDelete(

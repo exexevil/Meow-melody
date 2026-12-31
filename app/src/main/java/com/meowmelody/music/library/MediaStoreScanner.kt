@@ -241,10 +241,14 @@ class MediaStoreScanner(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
         val artworkBaseUri = Uri.parse("content://media/external/audio/albumart")
+        // Capture IDs before any batch is upserted. On a forced full rescan, the timestamp
+        // map is intentionally empty, but stale reconciliation still needs the old ID set.
+        val cachedTrackRows = database.trackDao().getTrackTimestampsByVolume(volumeName)
+        val cachedTrackSnapshot = SyncLogic.LegacyScanSnapshot.capture(cachedTrackRows.map { it.id })
         val existingTimestamps = if (forceFullRescan) {
             emptyMap()
         } else {
-            database.trackDao().getTrackTimestampsByVolume(volumeName).associate { it.id to it.dateModifiedSec }
+            cachedTrackRows.associate { it.id to it.dateModifiedSec }
         }
 
         val projection = buildProjectionLegacy()
@@ -305,8 +309,7 @@ class MediaStoreScanner(
             batch.clear()
         }
 
-        val cachedIds = existingTimestamps.keys.ifEmpty { database.trackDao().getTrackIdsByVolume(volumeName) }
-        val staleIds = SyncLogic.findStaleTrackIdsForVolume(cachedIds, activeIds)
+        val staleIds = cachedTrackSnapshot.findStaleIds(activeIds)
         if (staleIds.isNotEmpty()) {
             deleteStaleChunked(staleIds)
         }

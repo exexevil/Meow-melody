@@ -103,6 +103,22 @@ class SyncLogicTest {
     }
 
     @Test
+    fun legacyFullRescanReconcilesAgainstImmutablePreScanTrackIds() {
+        val databaseIdsBeforeScan = mutableListOf(10L, 20L, 30L)
+        val snapshot = SyncLogic.LegacyScanSnapshot.capture(databaseIdsBeforeScan)
+
+        // Simulate the scan upserting a new track after the snapshot was taken.
+        databaseIdsBeforeScan.clear()
+        databaseIdsBeforeScan.addAll(listOf(10L, 30L, 40L))
+
+        assertEquals(listOf(20L), snapshot.findStaleIds(setOf(10L, 30L, 40L)))
+        assertEquals(
+            listOf(10L, 20L, 30L),
+            SyncLogic.LegacyScanSnapshot.capture(listOf(10L, 20L, 30L)).findStaleIds(emptySet())
+        )
+    }
+
+    @Test
     fun perVolumeStaleCheckLeavesOtherVolumesUntouched() {
         val cachedPrimary = listOf(1L, 2L, 3L)
         val activePrimary = setOf(1L, 3L)
