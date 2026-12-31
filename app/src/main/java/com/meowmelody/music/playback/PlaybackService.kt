@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
@@ -33,6 +34,9 @@ import com.google.common.util.concurrent.SettableFuture
 import com.meowmelody.music.MainActivity
 import com.meowmelody.music.MeowMelodyApp
 import com.meowmelody.music.audio.AudioVisualizerEngine
+import com.meowmelody.music.ai.SmartLocalSearchParser
+import com.meowmelody.music.data.TrackUserMetaEntity
+import com.meowmelody.music.data.toDomain
 import com.meowmelody.music.audio.BalanceAndMonoAudioProcessor
 import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.domain.PlaybackPrefs
@@ -64,7 +68,7 @@ import kotlinx.coroutines.launch
  *   whenever no visualizer consumer is active.
  * - Explicit [PlaybackHelpers.CrossfadeStateMachine] with cancellation-safe `finally` cleanup.
  * - Meaningful listening threshold via [PlaybackHelpers.PlayCountTracker] (ignores rapid skips).
- * - Media3 1.5.1 playback resumption with saved-queue restoration.
+ * - Media3 playback resumption with saved-queue restoration and offline voice-search resolution.
  * - Bounded-retry error handling with user-friendly error messages via [PlaybackServiceBridge].
  * - Debounced active queue snapshot persistence in Room.
  */
@@ -803,21 +807,47 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            return Futures.immediateFuture(
-                runCatching {
+            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    val trackDao = (application as MeowMelodyApp).container.database.trackDao()
                     val items = when (parentId) {
                         ROOT_ID -> listOf(
                             browsableNode(NODE_SONGS, "Songs"),
                             browsableNode(NODE_FAVORITES, "Favorites"),
                             browsableNode(NODE_RECENT, "Recently Added")
                         )
+                        NODE_SONGS, NODE_FAVORITES, NODE_RECENT -> {
+                            val safePageSize = pageSize.coerceIn(1, MAX_BROWSER_PAGE_SIZE)
+                            val offset = page.coerceAtLeast(0).toLong() * safePageSize
+                            if (offset > Int.MAX_VALUE) {
+                                emptyList()
+                            } else {
+                                val pageTracks = when (parentId) {
+                                    NODE_SONGS -> trackDao.getVisibleTracksPage(safePageSize, offset.toInt())
+                                    NODE_FAVORITES -> trackDao.getFavoriteTracksPage(safePageSize, offset.toInt())
+                                    else -> trackDao.getRecentlyAddedTracksPage(safePageSize, offset.toInt())
+                                }
+                                val metadataById: Map<Long, TrackUserMetaEntity> = if (pageTracks.isEmpty()) {
+                                    emptyMap()
+                                } else {
+                                    trackDao.getUserMetaByTrackIds(pageTracks.map { it.id })
+                                        .associateBy { it.trackId }
+                                }
+                                pageTracks.mapNotNull { entity ->
+                                    val track = entity.toDomain(metadataById[entity.id])
+                                    track.takeUnless { it.isHidden }?.let { entity.toMediaItem(it) }
+                                }
+                            }
+                        }
                         else -> emptyList()
                     }
-                    LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
-                }.getOrElse {
-                    LibraryResult.ofItemList(ImmutableList.of(), params)
+                    future.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                } catch (error: Exception) {
+                    future.setException(error)
                 }
-            )
+            }
+            return future
         }
 
         override fun onAddMediaItems(
@@ -825,7 +855,132 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<MutableList<MediaItem>> {
-            return Futures.immediateFuture(mediaItems)
+            val future = SettableFuture.create<MutableList<MediaItem>>()
+            serviceScope.launch(Dispatchers.IO) {
+                try {
+                    future.set(resolveRequestedMediaItems(mediaItems))
+                } catch (error: Exception) {
+                    future.setException(error)
+                }
+            }
+            return future
+        }
+
+        /**
+         * Media3 forwards legacy playFromSearch requests through onAddMediaItems with
+         * RequestMetadata.searchQuery/extras. Resolve those requests from the already-indexed
+         * Room library; never access the network or trigger a full MediaStore scan here.
+         */
+        private suspend fun resolveRequestedMediaItems(
+            requestedItems: List<MediaItem>
+        ): MutableList<MediaItem> {
+            val trackDao = (application as MeowMelodyApp).container.database.trackDao()
+            val resolved = mutableListOf<MediaItem>()
+
+            for (requested in requestedItems) {
+                val searchQuery = buildVoiceSearchQuery(requested)
+                if (searchQuery.isNotBlank()) {
+                    val entities = trackDao.getAllTracks()
+                    val userMetaById = trackDao.getAllUserMeta().associateBy { it.trackId }
+                    val visibleTracks = entities.mapNotNull { entity ->
+                        entity.toDomain(userMetaById[entity.id]).takeUnless { it.isHidden }
+                    }
+                    val parsed = SmartLocalSearchParser.parse(searchQuery)
+                    val evaluation = SmartLocalSearchParser.evaluate(searchQuery, visibleTracks)
+                    val matches = if (parsed.keywords.isEmpty() && !parsed.hasStructuredFilters) {
+                        visibleTracks.sortedWith(
+                            compareByDescending<com.meowmelody.music.domain.Track> { it.lastPlayedMs }
+                                .thenByDescending { it.dateAddedSec }
+                        )
+                    } else {
+                        evaluation.matchedTracks
+                    }
+                    val entitiesById = entities.associateBy { it.id }
+                    matches.take(MAX_VOICE_SEARCH_RESULTS).forEach { track ->
+                        val entity = entitiesById[track.id] ?: return@forEach
+                        resolved += entity.toMediaItem(track)
+                    }
+                    continue
+                }
+
+                // A browser/controller may send a media ID without a playback URI.
+                val mediaId = requested.mediaId.toLongOrNull()
+                if (mediaId != null) {
+                    val entity = trackDao.getTrackById(mediaId)
+                    if (entity != null) {
+                        val meta = trackDao.getUserMeta(mediaId)
+                        if (meta?.isHidden != true) {
+                            resolved += entity.toMediaItem(entity.toDomain(meta))
+                        }
+                    }
+                    continue
+                }
+
+                // Preserve already-playable requests. Legacy controllers may instead pass a URI
+                // only as request metadata, which must be promoted to a local player URI.
+                if (requested.localConfiguration != null) {
+                    resolved += requested
+                } else {
+                    val requestedUri = requested.requestMetadata.mediaUri
+                    if (requestedUri != null) {
+                        resolved += requested.buildUpon().setUri(requestedUri).build()
+                    }
+                }
+            }
+
+            return resolved
+        }
+
+        private fun buildVoiceSearchQuery(item: MediaItem): String {
+            // Prefer Media3's original natural-language query. Combining it with structured
+            // title/artist fields can duplicate keywords and unintentionally narrow the search.
+            item.requestMetadata.searchQuery
+                ?.trim()
+                ?.takeIf(String::isNotEmpty)
+                ?.let { return it }
+
+            val extras = item.requestMetadata.extras
+            val structuredQuery = listOfNotNull(
+                extras?.getString(MediaStore.EXTRA_MEDIA_TITLE),
+                extras?.getString(MediaStore.EXTRA_MEDIA_ARTIST),
+                extras?.getString(MediaStore.EXTRA_MEDIA_ALBUM),
+                extras?.getString(MediaStore.EXTRA_MEDIA_GENRE)
+            )
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .distinct()
+                .joinToString(" ")
+            if (structuredQuery.isNotEmpty()) return structuredQuery
+
+            return listOfNotNull(
+                item.mediaMetadata.title?.toString(),
+                item.mediaMetadata.artist?.toString(),
+                item.mediaMetadata.albumTitle?.toString()
+            )
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .distinct()
+                .joinToString(" ")
+        }
+
+        private fun com.meowmelody.music.data.TrackEntity.toMediaItem(
+            track: com.meowmelody.music.domain.Track
+        ): MediaItem {
+            return MediaItem.Builder()
+                .setMediaId(id.toString())
+                .setUri(Uri.parse(contentUri))
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
+                        .setAlbumArtist(track.albumArtist.ifBlank { track.artist })
+                        .setGenre(track.genre)
+                        .setArtworkUri(track.artworkUri?.let { Uri.parse(it) })
+                        .setIsPlayable(true)
+                        .build()
+                )
+                .build()
         }
 
         private fun browsableNode(id: String, title: String): MediaItem {
@@ -867,6 +1022,8 @@ class PlaybackService : MediaLibraryService() {
         const val NODE_RECENT = "meow_recent"
 
         const val MAX_CONSECUTIVE_ERRORS = 3
+        private const val MAX_VOICE_SEARCH_RESULTS = 50
+        private const val MAX_BROWSER_PAGE_SIZE = 100
 
         const val ACTION_WIDGET_PLAY_PAUSE = "com.meowmelody.music.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.meowmelody.music.WIDGET_NEXT"
