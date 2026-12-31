@@ -97,7 +97,7 @@ class BackupManager(
     }
 
     suspend fun restoreBackupFromUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val input = context.contentResolver.openInputStream(uri)
                 ?: error("Unable to open selected backup file")
             val content = input.use { stream ->
@@ -178,7 +178,7 @@ class BackupManager(
     }
 
     suspend fun exportPresetToUri(uri: Uri, preset: AppearancePreset): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val stream = context.contentResolver.openOutputStream(uri)
                 ?: error("Unable to open export file")
             stream.use { it.write(json.encodeToString(preset).toByteArray(Charsets.UTF_8)) }
@@ -187,7 +187,7 @@ class BackupManager(
     }
 
     suspend fun importPresetFromUri(uri: Uri): Result<AppearancePreset> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val stream = context.contentResolver.openInputStream(uri)
                 ?: error("Unable to open preset file")
             val content = stream.use { input ->
