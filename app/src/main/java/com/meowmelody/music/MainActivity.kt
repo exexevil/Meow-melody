@@ -58,7 +58,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
-import com.meowmelody.music.audio.VisualizerConsumer
 import com.meowmelody.music.core.AppContainer
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.MeowMelodyTheme
@@ -1186,6 +1185,7 @@ private fun MeowMelodyRootApp(
                 visualizerEngine = container.visualizerEngine,
                 performanceProfile = performanceProfile,
                 visible = !showNowPlaying,
+                playbackIsPlaying = playbackMeta.isPlaying,
                 animationsEnabled = customization.animationSettings.enabled,
                 reducedMotion = customization.animationSettings.reducedMotion,
                 modifier = Modifier.fillMaxSize()
