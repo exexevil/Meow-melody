@@ -164,7 +164,8 @@ data class VisualizerFrame(
     val rms: Float = 0f,
     val status: VisualizerStatus = VisualizerStatus.IDLE,
     val errorDetail: String? = null,
-    val frameTimestampMs: Long = 0L
+    val frameTimestampMs: Long = 0L,
+    val bandCount: Int = magnitudes.size
 ) {
     companion object {
         const val DEFAULT_BAND_COUNT = 32
@@ -176,6 +177,7 @@ data class VisualizerFrame(
         if (this === other) return true
         if (other !is VisualizerFrame) return false
         return frameTimestampMs == other.frameTimestampMs &&
+            bandCount == other.bandCount &&
             status == other.status &&
             rms == other.rms &&
             magnitudes.contentEquals(other.magnitudes) &&
@@ -190,6 +192,7 @@ data class VisualizerFrame(
         result = 31 * result + rms.hashCode()
         result = 31 * result + status.hashCode()
         result = 31 * result + frameTimestampMs.hashCode()
+        result = 31 * result + bandCount
         return result
     }
 }

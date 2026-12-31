@@ -345,6 +345,7 @@ class AudioVisualizerEngine {
                         magnitudes = outMags,
                         peaks = outPeaks,
                         waveform = outWave,
+                        bandCount = bands,
                         rms = rmsVal,
                         status = st,
                         frameTimestampMs = loopStartMs
@@ -392,6 +393,7 @@ class AudioVisualizerEngine {
                             magnitudes = outMags,
                             peaks = outPeaks,
                             waveform = outWave,
+                            bandCount = bands,
                             rms = spectrum.rms,
                             status = nextStatus,
                             frameTimestampMs = loopStartMs
@@ -404,6 +406,7 @@ class AudioVisualizerEngine {
                             magnitudes = outMags,
                             peaks = outPeaks,
                             waveform = outWave,
+                            bandCount = bands,
                             rms = 0f,
                             status = VisualizerStatus.OFFLOADED,
                             frameTimestampMs = loopStartMs
@@ -416,6 +419,7 @@ class AudioVisualizerEngine {
                             magnitudes = outMags,
                             peaks = outPeaks,
                             waveform = outWave,
+                            bandCount = bands,
                             rms = 0f,
                             status = VisualizerStatus.WAITING_FOR_AUDIO,
                             frameTimestampMs = loopStartMs
