@@ -152,7 +152,6 @@ fun PlayerVolumeControl(
                             .height(112.dp)
                             .clip(RoundedCornerShape(26.dp))
                             .semantics {
-                                contentDescription = listOf("Playback volume")
                                 stateDescription = "$percent percent"
                                 progressBarRangeInfo = ProgressBarRangeInfo(displayedVolume, 0f..1f)
                                 setProgress { requested ->
