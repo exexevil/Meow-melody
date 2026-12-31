@@ -1026,6 +1026,10 @@ class PlaybackService : MediaLibraryService() {
                 .joinToString(" ")
             if (structuredQuery.isNotEmpty()) return structuredQuery
 
+            // A numeric mediaId is an exact library lookup request, not a free-text search.
+            // Prefer resolving it directly below rather than accidentally matching its title.
+            if (item.mediaId.toLongOrNull() != null) return ""
+
             // Metadata on an already-playable item describes that item, not a search request.
             if (item.localConfiguration != null) return ""
 
