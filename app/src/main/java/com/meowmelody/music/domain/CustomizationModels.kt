@@ -367,6 +367,7 @@ enum class AudioOutputTarget(val displayName: String) {
 enum class PerformanceMode(val displayName: String) {
     AUTO("Auto (Adaptive)"),
     QUALITY("Full Quality"),
+    FULL_PERFORMANCE("Full Performance"),
     BALANCED("Balanced"),
     LOW_POWER("Low-Power")
 }
