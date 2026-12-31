@@ -234,84 +234,104 @@ class MediaStoreScanner(
             lastSyncWasIncremental = !forceFullRescan && cachedTrackCount > 0
         )
 
-        val volumeName = SyncLogic.PRIMARY_VOLUME
-        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        // Android 10 introduced a synthetic VOLUME_EXTERNAL view containing every attached
+        // external volume. Query each concrete volume separately so MediaStore IDs remain
+        // volume-scoped and cannot overwrite tracks from another storage device.
+        val mountedVolumes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.getExternalVolumeNames(context).sorted()
         } else {
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            listOf(SyncLogic.PRIMARY_VOLUME)
         }
-        val artworkBaseUri = Uri.parse("content://media/external/audio/albumart")
-        // Capture IDs before any batch is upserted. On a forced full rescan, the timestamp
-        // map is intentionally empty, but stale reconciliation still needs the old ID set.
-        val cachedTrackRows = database.trackDao().getTrackTimestampsByVolume(volumeName)
-        val cachedTrackSnapshot = SyncLogic.LegacyScanSnapshot.capture(cachedTrackRows.map { it.id })
-        val existingTimestamps = if (forceFullRescan) {
-            emptyMap()
-        } else {
-            cachedTrackRows.associate { it.id to it.dateModifiedSec }
+        if (mountedVolumes.isEmpty()) {
+            _scanState.value = LibraryScanState(
+                isScanning = false,
+                scannedCount = cachedTrackCount,
+                totalCount = cachedTrackCount,
+                statusMessage = "No mounted audio storage available; cached tracks were preserved."
+            )
+            return Result.success(0)
         }
 
+        val artworkBaseUri = Uri.parse("content://media/external/audio/albumart")
         val projection = buildProjectionLegacy()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > 0"
-        val batch = ArrayList<TrackEntity>(UPSERT_BATCH_SIZE)
-        val activeIds = HashSet<Long>(existingTimestamps.size.coerceAtLeast(128))
         var upsertedCount = 0
 
-        val scanCursor = context.contentResolver.query(collection, projection, selection, null, null)
-            ?: throw IllegalStateException("MediaStore returned no cursor while scanning the audio library")
-        scanCursor.use { cursor ->
-            val cols = CursorCols.from(cursor)
-            val total = cursor.count
-            var idx = 0
-            while (cursor.moveToNext()) {
-                idx++
-                val rawId = cursor.getLong(cols.id)
-                val stableId = SyncLogic.stableTrackId(volumeName, rawId)
-                val folderPath = resolveFolderPath(cursor, cols)
-                if (SyncLogic.isFolderExcluded(folderPath, excludedPrefixes)) continue
-                activeIds.add(stableId)
+        mountedVolumes.forEachIndexed { volumeIndex, volumeName ->
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Audio.Media.getContentUri(volumeName)
+            } else {
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            }
 
-                val modified = if (cols.modified >= 0) cursor.getLong(cols.modified) else 0L
-                if (!forceFullRescan && existingTimestamps[stableId] == modified) continue
+            // Snapshot this specific volume before writes so stale reconciliation never
+            // removes tracks on another volume or loses IDs during batched upserts.
+            val cachedTrackRows = database.trackDao().getTrackTimestampsByVolume(volumeName)
+            val cachedTrackSnapshot = SyncLogic.LegacyScanSnapshot.capture(cachedTrackRows.map { it.id })
+            val existingTimestamps = if (forceFullRescan) {
+                emptyMap()
+            } else {
+                cachedTrackRows.associate { it.id to it.dateModifiedSec }
+            }
 
-                batch.add(
-                    mapCursorRow(
-                        cursor = cursor,
-                        cols = cols,
-                        collection = collection,
-                        artworkBaseUri = artworkBaseUri,
-                        rawMediaId = rawId,
-                        stableId = stableId,
-                        volumeName = volumeName,
-                        folderPath = folderPath,
-                        modifiedSec = modified
+            val batch = ArrayList<TrackEntity>(UPSERT_BATCH_SIZE)
+            val activeIds = HashSet<Long>(existingTimestamps.size.coerceAtLeast(128))
+            val scanCursor = context.contentResolver.query(collection, projection, selection, null, null)
+                ?: throw IllegalStateException("MediaStore returned no cursor while scanning volume $volumeName")
+
+            scanCursor.use { cursor ->
+                val cols = CursorCols.from(cursor)
+                val total = cursor.count
+                var idx = 0
+                while (cursor.moveToNext()) {
+                    idx++
+                    val rawId = cursor.getLong(cols.id)
+                    val stableId = SyncLogic.stableTrackId(volumeName, rawId)
+                    val folderPath = resolveFolderPath(cursor, cols)
+                    if (SyncLogic.isFolderExcluded(folderPath, excludedPrefixes)) continue
+                    activeIds.add(stableId)
+
+                    val modified = if (cols.modified >= 0) cursor.getLong(cols.modified) else 0L
+                    if (!forceFullRescan && existingTimestamps[stableId] == modified) continue
+
+                    batch.add(
+                        mapCursorRow(
+                            cursor = cursor,
+                            cols = cols,
+                            collection = collection,
+                            artworkBaseUri = artworkBaseUri,
+                            rawMediaId = rawId,
+                            stableId = stableId,
+                            volumeName = volumeName,
+                            folderPath = folderPath,
+                            modifiedSec = modified
+                        )
                     )
-                )
-                if (batch.size >= UPSERT_BATCH_SIZE) {
-                    upsertBatch(batch)
-                    upsertedCount += batch.size
-                    batch.clear()
-                }
-                if (idx % 120 == 0 || idx == total) {
-                    _scanState.value = LibraryScanState(
-                        isScanning = true,
-                        scannedCount = idx,
-                        totalCount = total,
-                        statusMessage = "Indexed $idx of $total audio files…"
-                    )
+                    if (batch.size >= UPSERT_BATCH_SIZE) {
+                        upsertBatch(batch)
+                        upsertedCount += batch.size
+                        batch.clear()
+                    }
+                    if (idx % 120 == 0 || idx == total) {
+                        _scanState.value = LibraryScanState(
+                            isScanning = true,
+                            scannedCount = idx,
+                            totalCount = total,
+                            statusMessage = "Indexed $idx of $total audio files on storage ${volumeIndex + 1}/${mountedVolumes.size}…"
+                        )
+                    }
                 }
             }
-        }
 
-        if (batch.isNotEmpty()) {
-            upsertBatch(batch)
-            upsertedCount += batch.size
-            batch.clear()
-        }
+            if (batch.isNotEmpty()) {
+                upsertBatch(batch)
+                upsertedCount += batch.size
+            }
 
-        val staleIds = cachedTrackSnapshot.findStaleIds(activeIds)
-        if (staleIds.isNotEmpty()) {
-            deleteStaleChunked(staleIds)
+            val staleIds = cachedTrackSnapshot.findStaleIds(activeIds)
+            if (staleIds.isNotEmpty()) {
+                deleteStaleChunked(staleIds)
+            }
         }
 
         val finalCount = database.trackDao().getTrackCount()
