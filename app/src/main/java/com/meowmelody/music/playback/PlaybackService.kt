@@ -26,6 +26,7 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -803,7 +804,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<SessionResult> {
             if (controller.packageName != packageName) {
                 return Futures.immediateFuture(
-                    SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED)
+                    SessionResult(SessionError.ERROR_PERMISSION_DENIED)
                 )
             }
             when (customCommand.customAction) {
