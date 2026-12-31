@@ -582,6 +582,10 @@ class PlaybackService : MediaLibraryService() {
         val schedule = PlaybackHelpers.computeCrossfadeSchedule(fadeMs)
         if (schedule.steps <= 0) return
 
+        // A short play/resume fade must not leave the new crossfade at a permanently
+        // attenuated gain if its job is interrupted by the crossfade transition.
+        fadeJob?.cancel()
+        fadeVolumeScale = 1f
         activeCrossfadeJob?.cancel()
         val token = crossfadeMachine.begin()
 
@@ -844,7 +848,10 @@ class PlaybackService : MediaLibraryService() {
                         args.getFloat(EXTRA_PLAYBACK_VOLUME, baseUserVolume)
                     )
                     PlaybackServiceBridge.updatePlaybackVolume(baseUserVolume)
-                    applyEffectiveVolume()
+                    // During a two-deck fade, the crossfade loop owns both deck gains and
+                    // reads baseUserVolume on its next step. Do not jump the outgoing deck
+                    // back to full gain mid-transition.
+                    if (!crossfadeMachine.isActive) applyEffectiveVolume()
                 }
                 CMD_RESTORE_QUEUE -> {
                     val qid = args.getString(EXTRA_QUEUE_ID, QueueRepository.ACTIVE_QUEUE_ID)
