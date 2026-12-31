@@ -239,7 +239,13 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                if (playbackState == Player.STATE_ENDED) {
+                    // The final item in a non-repeating playlist reaches STATE_ENDED without
+                    // transitioning to another MediaItem, so account for its completed boundary.
+                    sleepTimerManager.notifyTrackTransition()
+                    cancelActiveCrossfade("playback_ended")
+                    stopPlayCountTicker()
+                } else if (playbackState == Player.STATE_IDLE) {
                     cancelActiveCrossfade("playback_stopped")
                     stopPlayCountTicker()
                 }
