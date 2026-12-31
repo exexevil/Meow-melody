@@ -57,29 +57,24 @@ class PlaylistExporter(private val context: Context) {
                 }
                 val entries = LibraryLogic.parseM3uEntries(text)
                 val byUri = allTracks.associateBy { it.contentUri }
-                val byPath = allTracks.groupBy { track ->
-                    normalizeLocalPath("${track.folderPath}/${track.fileName}")
+
+                // Index every path suffix once, so relative M3U entries can match an absolute
+                // MediaStore path without an O(entries × tracks) scan. Ambiguous suffixes are
+                // ignored rather than silently resolving to the wrong duplicate filename.
+                val byPathSuffix = HashMap<String, MutableList<Track>>(allTracks.size * 2)
+                allTracks.forEach { track ->
+                    val segments = normalizeLocalPath("${track.folderPath}/${track.fileName}")
+                        .split('/')
+                        .filter(String::isNotBlank)
+                    for (start in segments.indices) {
+                        val suffix = segments.drop(start).joinToString("/")
+                        byPathSuffix.getOrPut(suffix) { mutableListOf() }.add(track)
+                    }
                 }
-                val byFile = allTracks.groupBy { it.fileName.lowercase() }
 
                 entries.mapNotNull { entry ->
                     val entryPath = normalizeLocalPath(entry)
-                    val fileName = entryPath.substringAfterLast('/')
-                    val exactPathMatches = byPath[entryPath].orEmpty()
-                    val suffixPathMatches = if (exactPathMatches.isEmpty() && entryPath.contains('/')) {
-                        allTracks.filter { track ->
-                            val trackPath = normalizeLocalPath("${track.folderPath}/${track.fileName}")
-                            trackPath.endsWith("/$entryPath")
-                        }
-                    } else {
-                        emptyList()
-                    }
-
-                    byUri[entry]
-                        ?: exactPathMatches.singleOrNull()
-                        ?: suffixPathMatches.singleOrNull()
-                        // A filename-only entry is safe only when it identifies one track.
-                        ?: byFile[fileName].orEmpty().singleOrNull()
+                    byUri[entry] ?: byPathSuffix[entryPath].orEmpty().singleOrNull()
                 }.map { it.id }.distinct()
             }
         }
