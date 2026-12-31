@@ -152,7 +152,7 @@ fun PlayerVolumeControl(
                             .height(112.dp)
                             .clip(RoundedCornerShape(26.dp))
                             .semantics {
-                                contentDescription = "Playback volume"
+                                contentDescription = listOf("Playback volume")
                                 stateDescription = "$percent percent"
                                 progressBarRangeInfo = ProgressBarRangeInfo(displayedVolume, 0f..1f)
                                 setProgress { requested ->
@@ -161,14 +161,16 @@ fun PlayerVolumeControl(
                                 }
                             }
                             .pointerInput(Unit) {
+                                val trackHeightPx = size.height.toFloat()
                                 detectTapGestures { offset ->
-                                    updateVolume(PlaybackVolumeMath.fromVerticalPosition(offset.y, size.height.toFloat()))
+                                    updateVolume(PlaybackVolumeMath.fromVerticalPosition(offset.y, trackHeightPx))
                                 }
                             }
                             .pointerInput(Unit) {
+                                val trackHeightPx = size.height.toFloat()
                                 detectVerticalDragGestures { change, _ ->
                                     change.consume()
-                                    updateVolume(PlaybackVolumeMath.fromVerticalPosition(change.position.y, size.height.toFloat()))
+                                    updateVolume(PlaybackVolumeMath.fromVerticalPosition(change.position.y, trackHeightPx))
                                 }
                             },
                         contentAlignment = Alignment.Center
