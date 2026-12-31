@@ -94,6 +94,7 @@ import com.meowmelody.music.ui.LibraryViewModel
 import com.meowmelody.music.ui.components.AddToPlaylistDialog
 import com.meowmelody.music.ui.components.FloatingMusicButton
 import com.meowmelody.music.ui.components.GlobalReactiveBackground
+import com.meowmelody.music.ui.components.SnowParticleOverlay
 import com.meowmelody.music.ui.components.MetadataEditDialog
 import com.meowmelody.music.ui.lighting.ArtworkPaletteCache
 import com.meowmelody.music.ui.scroll.LocalMeowFlingBehavior
@@ -1177,6 +1178,21 @@ private fun MeowMelodyRootApp(
                     onDismiss = { trackForMetadata = null }
                 )
             }
+
+            // Draw above every regular destination, but never over the full-screen player.
+            // The Canvas is transparent and does not participate in pointer input.
+            SnowParticleOverlay(
+                visualizerEngine = container.visualizerEngine,
+                performanceProfile = performanceProfile,
+                visible = !showNowPlaying,
+                playbackIsPlaying = playbackMeta.isPlaying,
+                onAudioDemandChanged = { active ->
+                    container.playbackController.setSnowParticleConsumerActive(active)
+                },
+                animationsEnabled = customization.animationSettings.enabled,
+                reducedMotion = customization.animationSettings.reducedMotion,
+                modifier = Modifier.fillMaxSize()
+            )
 
             // Dismissible playback error banner surfaced from PlaybackService / PlaybackController
             playbackMeta.errorMessage?.let { errMsg ->
