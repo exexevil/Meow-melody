@@ -251,6 +251,30 @@ private fun MeowMelodyRootApp(
     val playbackMeta by container.playbackController.metadataState.collectAsStateWithLifecycle()
     val audioHwState by container.audioEffectsManager.hardwareState.collectAsStateWithLifecycle()
 
+    // Keep the shared PCM engine's frame budget in sync even when the Now Playing sheet is closed.
+    val visualizerSettings = customization.playerSettings.visualizer
+    val effectiveVisualizerFps = minOf(
+        visualizerSettings.targetFps,
+        performanceProfile.visualizerTargetFps
+    )
+    LaunchedEffect(
+        visualizerSettings.enabled,
+        visualizerSettings.barCount,
+        visualizerSettings.sensitivity,
+        effectiveVisualizerFps,
+        visualizerSettings.lowPowerMode,
+        performanceProfile.fullPerformanceMode
+    ) {
+        container.visualizerEngine.configure(
+            enabled = visualizerSettings.enabled,
+            barCount = visualizerSettings.barCount,
+            sensitivity = visualizerSettings.sensitivity,
+            targetFps = effectiveVisualizerFps,
+            lowPower = visualizerSettings.lowPowerMode && !performanceProfile.fullPerformanceMode,
+            fullPerformanceMode = performanceProfile.fullPerformanceMode
+        )
+    }
+
     val activeEqProfile = remember(eqProfiles, activeEqId) {
         eqProfiles.firstOrNull { it.id == activeEqId } ?: eqProfiles.firstOrNull() ?: EqualizerProfile()
     }
