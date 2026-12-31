@@ -166,7 +166,7 @@ class PlaybackService : MediaLibraryService() {
                     container.audioEffectsManager.attachToSession(audioSessionId)
                     PlaybackServiceBridge.updateAudioSessionId(audioSessionId)
                 } else {
-                    container.audioEffectsManager.detachFromSession()
+                    (application as MeowMelodyApp).container.audioEffectsManager.detachFromSession()
                     PlaybackServiceBridge.updateAudioSessionId(0)
                 }
             }
