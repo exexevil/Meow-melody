@@ -161,7 +161,22 @@ class BackupManager(
         runCatching {
             val stream = context.contentResolver.openInputStream(uri)
                 ?: error("Unable to open preset file")
-            val content = stream.use { it.readBytes().toString(Charsets.UTF_8) }
+            val content = stream.use { input ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read <= 0) break
+                    total += read
+                    require(total <= MAX_PRESET_BYTES) {
+                        "Preset file exceeds 1 MB safety limit"
+                    }
+                    buffer.write(chunk, 0, read)
+                }
+                buffer.toString(Charsets.UTF_8.name())
+            }
+            require(content.isNotBlank()) { "Selected preset file is empty" }
             val parsed = json.decodeFromString<AppearancePreset>(content)
             val unique = parsed.copy(id = "imported_${System.currentTimeMillis()}", isBuiltIn = false)
             preferences.saveCustomPreset(unique)
@@ -172,5 +187,6 @@ class BackupManager(
     companion object {
         const val CURRENT_BACKUP_VERSION = 2
         private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
+        private const val MAX_PRESET_BYTES = 1024 * 1024
     }
 }
