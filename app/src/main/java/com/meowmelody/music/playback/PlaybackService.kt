@@ -94,6 +94,7 @@ class PlaybackService : MediaLibraryService() {
     private var activeCrossfadeJob: Job? = null
     private var playCountTickerJob: Job? = null
     private var snapshotSaveJob: Job? = null
+    private var queuePositionSnapshotJob: Job? = null
 
     private var currentPrefs = PlaybackPrefs()
     private var sleepVolumeScale = 1f
@@ -257,6 +258,7 @@ class PlaybackService : MediaLibraryService() {
                     hasPausedOnceThisSession = true
                     cancelActiveCrossfade("paused")
                     stopPlayCountTicker()
+                    stopQueuePositionSnapshotTicker()
                     scheduleQueueSnapshotSave()
                 } else {
                     PlaybackServiceBridge.clearError()
@@ -269,6 +271,7 @@ class PlaybackService : MediaLibraryService() {
                         animatePlayerVolume(from = 0.08f, to = 1f, durationMs = fadeMs)
                     }
                     startPlayCountTicker(container)
+                    startQueuePositionSnapshotTicker()
                     scheduleCrossfadeMonitor()
                 }
                 updateWidgetsFromPlayer()
@@ -383,6 +386,21 @@ class PlaybackService : MediaLibraryService() {
     private fun stopPlayCountTicker() {
         playCountTickerJob?.cancel()
         playCountTickerJob = null
+    }
+
+    private fun startQueuePositionSnapshotTicker() {
+        if (queuePositionSnapshotJob?.isActive == true) return
+        queuePositionSnapshotJob = serviceScope.launch {
+            while (isActive && player.isPlaying) {
+                delay(QUEUE_POSITION_SNAPSHOT_INTERVAL_MS)
+                if (player.isPlaying) scheduleQueueSnapshotSave()
+            }
+        }
+    }
+
+    private fun stopQueuePositionSnapshotTicker() {
+        queuePositionSnapshotJob?.cancel()
+        queuePositionSnapshotJob = null
     }
 
     private fun scheduleQueueSnapshotSave() {
@@ -1062,6 +1080,7 @@ class PlaybackService : MediaLibraryService() {
         cancelActiveCrossfade("service_destroy")
         fadeJob?.cancel()
         stopPlayCountTicker()
+        stopQueuePositionSnapshotTicker()
         snapshotSaveJob?.cancel()
         sleepTimerManager.cancel()
         visualizerEngine.stop()
@@ -1085,6 +1104,7 @@ class PlaybackService : MediaLibraryService() {
         const val MAX_CONSECUTIVE_ERRORS = 3
         private const val MAX_VOICE_SEARCH_RESULTS = 50
         private const val MAX_BROWSER_PAGE_SIZE = 100
+        private const val QUEUE_POSITION_SNAPSHOT_INTERVAL_MS = 15_000L
 
         const val ACTION_WIDGET_PLAY_PAUSE = "com.meowmelody.music.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.meowmelody.music.WIDGET_NEXT"
