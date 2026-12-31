@@ -193,6 +193,9 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
                 consecutiveErrorCount = 0
+                // A retry is scoped to one playback of one track; allow a fresh retry after
+                // the queue advances or the same track is intentionally played again.
+                lastRetriedMediaId = null
                 val trackId = mediaItem?.mediaId?.toLongOrNull()
                 if (trackId != null) {
                     val durMs = player.duration.takeIf { it > 0L } ?: 0L
