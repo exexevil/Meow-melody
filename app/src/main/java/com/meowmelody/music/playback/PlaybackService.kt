@@ -1089,7 +1089,7 @@ class PlaybackService : MediaLibraryService() {
         snapshotSaveJob?.cancel()
         sleepTimerManager.cancel()
         visualizerEngine.stop()
-        container.audioEffectsManager.detachFromSession()
+        (application as MeowMelodyApp).container.audioEffectsManager.detachFromSession()
         PlaybackServiceBridge.updateAudioSessionId(0)
         crossfadeDeckPlayer?.release()
         crossfadeDeckPlayer = null
