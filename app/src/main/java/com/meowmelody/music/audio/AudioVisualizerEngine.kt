@@ -44,7 +44,8 @@ data class MusicVisualFeatures(
  */
 enum class VisualizerConsumer(val mask: Int) {
     FOREGROUND_VISUALIZER(1 shl 0),
-    GLOBAL_BACKGROUND(1 shl 1)
+    GLOBAL_BACKGROUND(1 shl 1),
+    SNOW_PARTICLES(1 shl 2)
 }
 
 /**
@@ -225,8 +226,10 @@ class AudioVisualizerEngine {
 
     private fun ensureWorkerState() {
         val anyConsumer = hasActiveConsumer()
-        val onlyBackground = consumerMask.get() == VisualizerConsumer.GLOBAL_BACKGROUND.mask
-        val shouldProcessLive = anyConsumer && isPlaying.get() && (isEnabled.get() || onlyBackground)
+        val activeConsumers = consumerMask.get()
+        val passiveVisualMask = VisualizerConsumer.GLOBAL_BACKGROUND.mask or VisualizerConsumer.SNOW_PARTICLES.mask
+        val onlyPassiveVisuals = activeConsumers != 0 && (activeConsumers and passiveVisualMask) == activeConsumers
+        val shouldProcessLive = anyConsumer && isPlaying.get() && (isEnabled.get() || onlyPassiveVisuals)
         if (shouldProcessLive) {
             if (workerJob?.isActive != true) {
                 startWorker()
