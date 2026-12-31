@@ -122,6 +122,12 @@ class AudioVisualizerEngine {
 
     private fun hasActiveConsumer(): Boolean = consumerMask.get() != 0
 
+    private fun hasOnlyPassiveVisualConsumers(mask: Int): Boolean {
+        val passiveVisualMask =
+            VisualizerConsumer.GLOBAL_BACKGROUND.mask or VisualizerConsumer.SNOW_PARTICLES.mask
+        return mask != 0 && (mask and passiveVisualMask) == mask
+    }
+
     fun isAnyConsumerActive(): Boolean = hasActiveConsumer()
 
     private fun createSink(deck: DeckId, ring: PcmRingBuffer): TeeAudioProcessor.AudioBufferSink {
@@ -235,8 +241,7 @@ class AudioVisualizerEngine {
     private fun ensureWorkerState() {
         val anyConsumer = hasActiveConsumer()
         val activeConsumers = consumerMask.get()
-        val passiveVisualMask = VisualizerConsumer.GLOBAL_BACKGROUND.mask or VisualizerConsumer.SNOW_PARTICLES.mask
-        val onlyPassiveVisuals = activeConsumers != 0 && (activeConsumers and passiveVisualMask) == activeConsumers
+        val onlyPassiveVisuals = hasOnlyPassiveVisualConsumers(activeConsumers)
         val shouldProcessLive = anyConsumer && isPlaying.get() && (isEnabled.get() || onlyPassiveVisuals)
         if (shouldProcessLive) {
             if (workerJob?.isActive != true) {
@@ -323,10 +328,10 @@ class AudioVisualizerEngine {
                 val curMask = consumerMask.get()
                 if (curMask == 0) break
 
-                val onlyBackground = curMask == VisualizerConsumer.GLOBAL_BACKGROUND.mask
+                val onlyPassiveVisuals = hasOnlyPassiveVisualConsumers(curMask)
                 val frameLimit = maxTargetFps.get().coerceIn(18, 60)
                 val baseFps = targetFps.get().coerceIn(18, frameLimit)
-                val effectiveFps = if (onlyBackground && frameLimit <= 45) minOf(baseFps, 26) else baseFps
+                val effectiveFps = if (onlyPassiveVisuals && frameLimit <= 45) minOf(baseFps, 26) else baseFps
                 val minimumFrameIntervalMs = if (frameLimit > 45) 16L else 22L
                 val intervalMs = (1000L / effectiveFps).coerceAtLeast(minimumFrameIntervalMs)
 
@@ -344,14 +349,14 @@ class AudioVisualizerEngine {
                 val outPeaks = peakSlots[slot]
                 val outWave = waveSlots[slot]
 
-                val wantLive = isPlaying.get() && (isEnabled.get() || onlyBackground)
+                val wantLive = isPlaying.get() && (isEnabled.get() || onlyPassiveVisuals)
                 if (!wantLive) {
                     val anyRemaining = processor.decay(bands, outMags, outPeaks, outWave)
                     for (i in bands until MAX_BANDS) {
                         outMags[i] = 0f
                         outPeaks[i] = 0f
                     }
-                    val st = if (!isEnabled.get() && !onlyBackground) VisualizerStatus.IDLE else VisualizerStatus.PAUSED
+                    val st = if (!isEnabled.get() && !onlyPassiveVisuals) VisualizerStatus.IDLE else VisualizerStatus.PAUSED
                     setStatus(st)
                     val rmsVal = if (anyRemaining) (energyEnvelope * 0.6f) else 0f
                     _frame.value = VisualizerFrame(
