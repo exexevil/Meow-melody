@@ -369,6 +369,11 @@ fun VisualizerCanvas(
 ) {
     val reusablePath = remember { Path() }
     val fillPath = remember { Path() }
+    val frequencyFillBrush = remember(color) {
+        Brush.verticalGradient(
+            listOf(color.copy(alpha = 0.28f), color.copy(alpha = 0.02f))
+        )
+    }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -380,15 +385,18 @@ fun VisualizerCanvas(
         val peaks = frame.peaks
         val waveform = frame.waveform
 
+        val bandCount = VisualizerDrawingMath.resolveBandCount(frame.bandCount, magnitudes.size)
+
         when (style) {
             VisualizerStyle.SPECTRUM_BARS -> {
-                val count = magnitudes.size.coerceAtLeast(8)
-                val gap = 4.dp.toPx()
-                val barW = ((w - gap * (count - 1)) / count).coerceAtLeast(2f)
+                val count = bandCount
+                if (count <= 0) return@Canvas
+                val gap = (w / (count * 5f)).coerceIn(1f, 4.dp.toPx())
+                val barW = ((w - gap * (count - 1)) / count).coerceAtLeast(1f)
                 val peakH = 2.5.dp.toPx()
                 for (i in 0 until count) {
-                    val v = magnitudes[i].coerceIn(0.03f, 1f)
-                    val p = if (i < peaks.size) peaks[i].coerceIn(v, 1f) else v
+                    val v = VisualizerDrawingMath.sanitizeMagnitude(magnitudes[i]).coerceAtLeast(0.03f)
+                    val p = if (i < peaks.size) VisualizerDrawingMath.sanitizeMagnitude(peaks[i]).coerceAtLeast(v) else v
                     val barH = v * h
                     drawRoundRect(
                         color = color.copy(alpha = (0.42f + v * 0.58f).coerceIn(0.3f, 1f)),
@@ -408,7 +416,7 @@ fun VisualizerCanvas(
                 }
             }
             VisualizerStyle.WAVEFORM -> {
-                reusablePath.reset()
+                reusablePath.rewind()
                 val count = waveform.size.coerceAtLeast(2)
                 val stepX = w / (count - 1).toFloat()
                 val midY = h / 2f
@@ -420,7 +428,7 @@ fun VisualizerCanvas(
                     strokeWidth = 1.dp.toPx()
                 )
                 for (i in 0 until count) {
-                    val y = midY + waveform[i].coerceIn(-1f, 1f) * (h * 0.44f)
+                    val y = midY + VisualizerDrawingMath.sanitizeWaveformSample(waveform[i]) * (h * 0.44f)
                     if (i == 0) reusablePath.moveTo(0f, y) else reusablePath.lineTo(i * stepX, y)
                 }
                 drawPath(
@@ -430,13 +438,14 @@ fun VisualizerCanvas(
                 )
             }
             VisualizerStyle.FREQUENCY_LINE -> {
-                reusablePath.reset()
-                fillPath.reset()
-                val count = magnitudes.size.coerceAtLeast(2)
+                if (bandCount < 2) return@Canvas
+                reusablePath.rewind()
+                fillPath.rewind()
+                val count = bandCount
                 val stepX = w / (count - 1).toFloat()
                 fillPath.moveTo(0f, h)
                 for (i in 0 until count) {
-                    val v = magnitudes[i].coerceIn(0.02f, 1f)
+                    val v = VisualizerDrawingMath.sanitizeMagnitude(magnitudes[i]).coerceAtLeast(0.02f)
                     val x = i * stepX
                     val y = h - (v * h * 0.92f)
                     if (i == 0) reusablePath.moveTo(x, y) else reusablePath.lineTo(x, y)
@@ -446,7 +455,7 @@ fun VisualizerCanvas(
                 fillPath.close()
                 drawPath(
                     path = fillPath,
-                    brush = Brush.verticalGradient(listOf(color.copy(alpha = 0.28f), color.copy(alpha = 0.02f)))
+                    brush = frequencyFillBrush
                 )
                 drawPath(
                     path = reusablePath,
@@ -458,7 +467,8 @@ fun VisualizerCanvas(
                 val center = Offset(w / 2f, h / 2f)
                 val baseRadius = minOf(w, h) * 0.28f
                 val maxExtend = minOf(w, h) * 0.21f
-                val count = magnitudes.size.coerceAtLeast(12)
+                val count = bandCount
+                if (count <= 0) return@Canvas
                 drawCircle(
                     color = color.copy(alpha = 0.20f),
                     radius = baseRadius,
@@ -467,7 +477,7 @@ fun VisualizerCanvas(
                 )
                 for (i in 0 until count) {
                     val angle = (2.0 * PI * i) / count.toDouble() - (PI / 2.0)
-                    val v = magnitudes[i].coerceIn(0.04f, 1f)
+                    val v = VisualizerDrawingMath.sanitizeMagnitude(magnitudes[i]).coerceAtLeast(0.04f)
                     val cosA = cos(angle).toFloat()
                     val sinA = sin(angle).toFloat()
                     val x1 = center.x + cosA * baseRadius
@@ -483,9 +493,63 @@ fun VisualizerCanvas(
                     )
                 }
             }
+            VisualizerStyle.MIRRORED_SPECTRUM -> {
+                val count = bandCount
+                if (count <= 0) return@Canvas
+                val centerY = h * 0.5f
+                val gap = (w / (count * 5f)).coerceIn(1f, 4.dp.toPx())
+                val barW = ((w - gap * (count - 1)) / count).coerceAtLeast(1f)
+                val markerH = 2.dp.toPx().coerceAtMost(h * 0.08f)
+                drawLine(
+                    color = color.copy(alpha = 0.28f),
+                    start = Offset(0f, centerY),
+                    end = Offset(w, centerY),
+                    strokeWidth = 1.dp.toPx()
+                )
+                for (i in 0 until count) {
+                    val magnitude = VisualizerDrawingMath.sanitizeMagnitude(magnitudes[i])
+                    val peak = if (i < peaks.size) {
+                        VisualizerDrawingMath.sanitizeMagnitude(peaks[i]).coerceAtLeast(magnitude)
+                    } else magnitude
+                    val halfHeight = VisualizerDrawingMath.mirroredHalfHeight(magnitude, h)
+                    val peakHalfHeight = VisualizerDrawingMath.mirroredHalfHeight(peak, h)
+                    val x = i * (barW + gap)
+                    val radius = CornerRadius(barW * 0.5f, barW * 0.5f)
+                    if (halfHeight > 0f) {
+                        drawRoundRect(
+                            color = color.copy(alpha = (0.48f + magnitude * 0.52f).coerceIn(0.3f, 1f)),
+                            topLeft = Offset(x, centerY - halfHeight),
+                            size = Size(barW, halfHeight),
+                            cornerRadius = radius
+                        )
+                        drawRoundRect(
+                            color = color.copy(alpha = (0.48f + magnitude * 0.52f).coerceIn(0.3f, 1f)),
+                            topLeft = Offset(x, centerY),
+                            size = Size(barW, halfHeight),
+                            cornerRadius = radius
+                        )
+                    }
+                    if (peakHalfHeight > 1f && markerH > 0f) {
+                        val markerY = (centerY - peakHalfHeight).coerceAtLeast(0f)
+                        val lowerMarkerY = (centerY + peakHalfHeight - markerH).coerceAtMost(h - markerH)
+                        drawRoundRect(
+                            color = color.copy(alpha = 0.96f),
+                            topLeft = Offset(x, markerY),
+                            size = Size(barW, markerH),
+                            cornerRadius = CornerRadius(markerH * 0.5f, markerH * 0.5f)
+                        )
+                        drawRoundRect(
+                            color = color.copy(alpha = 0.96f),
+                            topLeft = Offset(x, lowerMarkerY),
+                            size = Size(barW, markerH),
+                            cornerRadius = CornerRadius(markerH * 0.5f, markerH * 0.5f)
+                        )
+                    }
+                }
+            }
             VisualizerStyle.MINIMAL_PULSE -> {
-                val energy = frame.rms.coerceIn(0f, 1f)
-                val peakBoost = if (magnitudes.isNotEmpty()) magnitudes.first().coerceIn(0f, 1f) else 0f
+                val energy = VisualizerDrawingMath.sanitizeMagnitude(frame.rms)
+                val peakBoost = if (bandCount > 0) VisualizerDrawingMath.sanitizeMagnitude(magnitudes[0]) else 0f
                 val combined = (energy * 0.7f + peakBoost * 0.3f).coerceIn(0.06f, 1f)
                 val base = minOf(w, h) * 0.16f
                 val r = base + (minOf(w, h) * 0.30f * combined)

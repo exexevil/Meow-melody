@@ -967,6 +967,8 @@ private fun MeowMelodyRootApp(
                 NowPlayingScreen(
                     metadataState = playbackMeta,
                     progressFlow = container.playbackController.progressState,
+                    playbackVolumeFlow = container.playbackController.playbackVolume,
+                    onPlaybackVolumeChange = { volume -> container.playbackController.setPlaybackVolume(volume) },
                     lyrics = currentLyrics,
                     visualizerEngine = container.visualizerEngine,
                     performanceProfile = performanceProfile,

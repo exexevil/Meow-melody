@@ -225,7 +225,8 @@ enum class VisualizerStyle(val displayName: String) {
     WAVEFORM("Waveform"),
     CIRCULAR_SPECTRUM("Circular Spectrum"),
     FREQUENCY_LINE("Frequency Line"),
-    MINIMAL_PULSE("Minimal Pulse")
+    MINIMAL_PULSE("Minimal Pulse"),
+    MIRRORED_SPECTRUM("Mirrored Spectrum")
 }
 
 @Serializable

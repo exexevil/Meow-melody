@@ -96,6 +96,7 @@ import com.meowmelody.music.domain.VisualizerStatus
 import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.CustomSeekBar
 import com.meowmelody.music.ui.components.RatingStars
+import com.meowmelody.music.ui.components.PlayerVolumeControl
 import com.meowmelody.music.ui.components.VisualizerCanvas
 import com.meowmelody.music.ui.lighting.ArtworkPaletteCache
 import com.meowmelody.music.ui.lighting.LightingMath
@@ -108,6 +109,8 @@ import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 fun NowPlayingScreen(
     metadataState: PlaybackMetadataState,
     progressFlow: StateFlow<PlaybackProgressState>,
+    playbackVolumeFlow: StateFlow<Float>,
+    onPlaybackVolumeChange: (Float) -> Unit,
     lyrics: TrackLyrics?,
     visualizerEngine: AudioVisualizerEngine,
     performanceProfile: PerformanceProfile,
@@ -218,6 +221,8 @@ fun NowPlayingScreen(
                 track = track,
                 metadataState = metadataState,
                 progressFlow = progressFlow,
+                playbackVolumeFlow = playbackVolumeFlow,
+                onPlaybackVolumeChange = onPlaybackVolumeChange,
                 lyrics = lyrics,
                 playerCfg = playerCfg,
                 bgCfg = bgCfg,
@@ -358,6 +363,17 @@ fun NowPlayingScreen(
                         maxLines = 1
                     )
                 }
+                PlayerVolumeControl(
+                    volumeFlow = playbackVolumeFlow,
+                    onVolumeChange = onPlaybackVolumeChange,
+                    accent = accent,
+                    buttonSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                    buttonTint = MaterialTheme.colorScheme.onBackground,
+                    panelSurface = MaterialTheme.colorScheme.surface,
+                    panelBorder = accent.copy(alpha = 0.22f),
+                    primaryText = MaterialTheme.colorScheme.onSurface,
+                    secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 IconButton(onClick = { showSleepDialog = true }) {
                     Icon(
                         Icons.Rounded.Timer,

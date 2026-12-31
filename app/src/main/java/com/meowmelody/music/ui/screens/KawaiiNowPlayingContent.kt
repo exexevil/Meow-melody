@@ -80,6 +80,7 @@ import com.meowmelody.music.domain.TrackLyrics
 import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.CustomSeekBar
 import com.meowmelody.music.ui.components.KawaiiCatMascot
+import com.meowmelody.music.ui.components.PlayerVolumeControl
 import com.meowmelody.music.ui.components.RatingStars
 import com.meowmelody.music.ui.components.VisualizerCanvas
 import com.meowmelody.music.ui.lighting.LightingFrameSpec
@@ -110,6 +111,8 @@ fun KawaiiNowPlayingContent(
     track: Track,
     metadataState: PlaybackMetadataState,
     progressFlow: StateFlow<PlaybackProgressState>,
+    playbackVolumeFlow: StateFlow<Float>,
+    onPlaybackVolumeChange: (Float) -> Unit,
     lyrics: TrackLyrics?,
     playerCfg: PlayerSettings,
     bgCfg: GlobalBackgroundSettings = GlobalBackgroundSettings(),
@@ -246,6 +249,17 @@ fun KawaiiNowPlayingContent(
                         color = palette.inkSecondary
                     )
                 }
+                PlayerVolumeControl(
+                    volumeFlow = playbackVolumeFlow,
+                    onVolumeChange = onPlaybackVolumeChange,
+                    accent = palette.pastelPink,
+                    buttonSurface = palette.cardSurface,
+                    buttonTint = palette.inkPrimary,
+                    panelSurface = palette.cardSurface,
+                    panelBorder = palette.cardBorder,
+                    primaryText = palette.inkPrimary,
+                    secondaryText = palette.inkSecondary
+                )
                 IconButton(
                     onClick = onShowSleepDialog,
                     modifier = Modifier
