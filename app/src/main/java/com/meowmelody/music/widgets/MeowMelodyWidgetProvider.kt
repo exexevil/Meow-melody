@@ -48,8 +48,18 @@ abstract class BaseMeowMelodyWidgetProvider(
             if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
         )
 
-        if (showArtwork && !state.artworkUri.isNullOrBlank()) {
-            runCatching { views.setImageViewUri(R.id.widget_artwork, Uri.parse(state.artworkUri)) }
+        if (showArtwork) {
+            if (!state.artworkUri.isNullOrBlank()) {
+                views.setViewVisibility(R.id.widget_artwork, android.view.View.VISIBLE)
+                runCatching { views.setImageViewUri(R.id.widget_artwork, Uri.parse(state.artworkUri)) }
+                    .onFailure {
+                        views.setViewVisibility(R.id.widget_artwork, android.view.View.GONE)
+                    }
+            } else {
+                // Do not leave the previous track's album art visible when the next track
+                // has no embedded artwork.
+                views.setViewVisibility(R.id.widget_artwork, android.view.View.GONE)
+            }
         }
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
