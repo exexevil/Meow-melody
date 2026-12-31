@@ -122,6 +122,8 @@ fun KawaiiNowPlayingContent(
     globalReducedMotion: Boolean,
     showLyrics: Boolean,
     onToggleLyrics: () -> Unit,
+    onFetchOnlineLyrics: () -> Unit,
+    isOnlineLyricsLoading: Boolean,
     onEditLyrics: () -> Unit,
     onImportLyrics: () -> Unit,
     onAdjustLyricsOffset: (Long, Long) -> Unit,
@@ -301,6 +303,8 @@ fun KawaiiNowPlayingContent(
                                 onSeek = onSeek,
                                 onEdit = onEditLyrics,
                                 onImport = onImportLyrics,
+                                onFindOnline = onFetchOnlineLyrics,
+                                isOnlineLoading = isOnlineLyricsLoading,
                                 onAdjustOffset = { delta -> onAdjustLyricsOffset(track.id, delta) }
                             )
                         }

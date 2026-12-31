@@ -308,10 +308,13 @@ private fun MeowMelodyRootApp(
         }
     }
 
-    // Load local lyrics whenever current track changes
+    // Load local lyrics on track change. Online lookup is opt-in from the Lyrics panel only.
     var currentLyrics by remember { mutableStateOf<TrackLyrics?>(null) }
+    var onlineLyricsLoadingForTrackId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(playbackMeta.currentTrack?.id) {
         val t = playbackMeta.currentTrack
+        currentLyrics = null
+        onlineLyricsLoadingForTrackId = null
         currentLyrics = if (t != null) container.lyricsRepository.loadLyricsForTrack(t) else null
     }
 
@@ -1010,6 +1013,28 @@ private fun MeowMelodyRootApp(
                         }
                     },
                     onImportLyrics = { importLyricsLauncher.launch(arrayOf("text/*", "*/*")) },
+                    isOnlineLyricsLoading = onlineLyricsLoadingForTrackId == playbackMeta.currentTrack?.id,
+                    onFetchOnlineLyrics = {
+                        val target = playbackMeta.currentTrack
+                        if (target != null && currentLyrics == null && onlineLyricsLoadingForTrackId != target.id) {
+                            onlineLyricsLoadingForTrackId = target.id
+                            scope.launch {
+                                val remote = runCatching {
+                                    container.lyricsRepository.loadOnlineLyricsForTrack(target)
+                                }.getOrNull()
+                                if (playbackMeta.currentTrack?.id == target.id) {
+                                    if (remote != null) {
+                                        currentLyrics = remote
+                                    } else {
+                                        statusMessage = "No online lyrics were found or the service is temporarily unavailable."
+                                    }
+                                }
+                                if (onlineLyricsLoadingForTrackId == target.id) {
+                                    onlineLyricsLoadingForTrackId = null
+                                }
+                            }
+                        }
+                    },
                     onAddBookmark = { trackId, posMs, label ->
                         scope.launch(Dispatchers.IO) {
                             container.database.extrasDao().insertBookmark(

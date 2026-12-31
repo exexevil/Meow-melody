@@ -12,6 +12,12 @@ import com.meowmelody.music.domain.TrackLyrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import org.json.JSONObject
 
 /**
  * Scoped-storage-friendly local lyrics repository.
@@ -113,6 +119,90 @@ class LyricsRepository(
                 null
             }
         }.getOrNull()
+    }
+
+    /**
+     * Fetches online lyrics only after the user opens the Lyrics panel or explicitly retries.
+     * Existing Room, SAF and sidecar lyrics always take priority.
+     */
+    suspend fun loadOnlineLyricsForTrack(track: Track): TrackLyrics? = withContext(Dispatchers.IO) {
+        val local = loadLyricsForTrack(track)
+        if (local != null) return@withContext local
+
+        val preferences = context.getSharedPreferences("remote_lyrics", Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() < preferences.getLong("lrclib_retry_not_before_ms", 0L)) {
+            return@withContext null
+        }
+
+        val query = buildString {
+            append("?track=").append(Uri.encode(track.title))
+            append("&artist=").append(Uri.encode(track.artist))
+            if (track.album.isNotBlank()) append("&album=").append(Uri.encode(track.album))
+            if (track.durationMs > 0L) {
+                append("&duration=").append(String.format(Locale.US, "%.3f", track.durationMs / 1000.0))
+            }
+        }
+
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL("https://meow-melody.vercel.app/api/lyrics$query").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6_000
+                readTimeout = 8_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "MEOW MELODY Android/1.0")
+            }
+
+            val status = connection.responseCode
+            if (status == 429 || status == 503) {
+                val retryAfter = connection.getHeaderField("Retry-After")
+                val retryDelayMs = parseRetryAfterDelay(retryAfter)
+                preferences.edit()
+                    .putLong("lrclib_retry_not_before_ms", System.currentTimeMillis() + retryDelayMs)
+                    .apply()
+                return@withContext null
+            }
+            if (status == HttpURLConnection.HTTP_NOT_FOUND) return@withContext null
+            if (status != HttpURLConnection.HTTP_OK) return@withContext null
+
+            val responseText = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = JSONObject(responseText)
+            if (!root.optBoolean("found", false)) return@withContext null
+            val payload = root.optJSONObject("lyrics") ?: return@withContext null
+
+            val synced = payload.optString("syncedLyrics", "")
+                .takeIf { it.isNotBlank() && it != "null" }
+            val plain = payload.optString("plainLyrics", "")
+                .takeIf { it.isNotBlank() && it != "null" }
+            val rawLyrics = synced ?: plain ?: return@withContext null
+            val source = if (synced != null) "LRCLIB Synced" else "LRCLIB Plain"
+
+            val cached = LyricsCacheEntity(
+                trackId = track.id,
+                rawText = rawLyrics,
+                sourceLabel = source,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            database.extrasDao().upsertLyrics(cached)
+            LibraryLogic.parseLyrics(track.id, rawLyrics, source)
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun parseRetryAfterDelay(header: String?): Long {
+        val maximumDelayMs = 6L * 60L * 60L * 1000L
+        val seconds = header?.trim()?.toLongOrNull()
+        if (seconds != null) return (seconds * 1_000L).coerceIn(1_000L, maximumDelayMs)
+
+        val retryAt = runCatching {
+            ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME)
+                .toInstant().toEpochMilli()
+        }.getOrNull() ?: (System.currentTimeMillis() + 1_000L)
+
+        return (retryAt - System.currentTimeMillis()).coerceIn(1_000L, maximumDelayMs)
     }
 
     suspend fun saveManualLyrics(

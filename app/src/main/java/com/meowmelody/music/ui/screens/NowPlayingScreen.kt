@@ -130,6 +130,8 @@ fun NowPlayingScreen(
     onSaveLyrics: (Long, String, Long) -> Unit,
     onAdjustLyricsOffset: (Long, Long) -> Unit,
     onImportLyrics: () -> Unit,
+    onFetchOnlineLyrics: () -> Unit,
+    isOnlineLyricsLoading: Boolean,
     onAddBookmark: (Long, Long, String) -> Unit,
     onSetSleepDuration: (Long) -> Unit,
     onSetSleepEndOfTrack: () -> Unit,
@@ -184,6 +186,11 @@ fun NowPlayingScreen(
     var showLyrics by remember { mutableStateOf(false) }
     var showLyricsEditor by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
+    val toggleLyrics: () -> Unit = {
+        val opening = !showLyrics
+        showLyrics = opening
+        if (opening && lyrics == null) onFetchOnlineLyrics()
+    }
 
     val wantsLiveVisualizer = playerCfg.visualizer.enabled && !showLyrics
     val effectiveFps = minOf(playerCfg.visualizer.targetFps, performanceProfile.visualizerTargetFps)
@@ -231,7 +238,9 @@ fun NowPlayingScreen(
                 performanceProfile = performanceProfile,
                 globalReducedMotion = custom.animationSettings.reducedMotion,
                 showLyrics = showLyrics,
-                onToggleLyrics = { showLyrics = !showLyrics },
+                onToggleLyrics = toggleLyrics,
+                onFetchOnlineLyrics = onFetchOnlineLyrics,
+                isOnlineLyricsLoading = isOnlineLyricsLoading,
                 onEditLyrics = { showLyricsEditor = true },
                 onImportLyrics = onImportLyrics,
                 onAdjustLyricsOffset = onAdjustLyricsOffset,
@@ -400,6 +409,8 @@ fun NowPlayingScreen(
                             onSeek = onSeek,
                             onEdit = { showLyricsEditor = true },
                             onImport = onImportLyrics,
+                            onFindOnline = onFetchOnlineLyrics,
+                            isOnlineLoading = isOnlineLyricsLoading,
                             onAdjustOffset = { delta -> onAdjustLyricsOffset(track.id, delta) }
                         )
                     } else {
@@ -448,7 +459,7 @@ fun NowPlayingScreen(
                                             when (playerCfg.doubleTapAction) {
                                                 DoubleTapArtworkAction.FAVORITE -> onToggleFavorite(track)
                                                 DoubleTapArtworkAction.PLAY_PAUSE -> onPlayPause()
-                                                DoubleTapArtworkAction.SHOW_LYRICS -> showLyrics = !showLyrics
+                                                DoubleTapArtworkAction.SHOW_LYRICS -> toggleLyrics()
                                                 DoubleTapArtworkAction.SHOW_METADATA -> onEditMetadata(track)
                                                 DoubleTapArtworkAction.NONE -> Unit
                                             }
@@ -619,7 +630,7 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { showLyrics = !showLyrics }) {
+                IconButton(onClick = toggleLyrics) {
                     Icon(Icons.Rounded.Lyrics, contentDescription = "Lyrics", tint = if (showLyrics) accent else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onOpenEqualizer) {
@@ -756,6 +767,8 @@ internal fun LyricsPanel(
     onSeek: (Long) -> Unit,
     onEdit: () -> Unit,
     onImport: () -> Unit,
+    onFindOnline: () -> Unit,
+    isOnlineLoading: Boolean,
     onAdjustOffset: (Long) -> Unit
 ) {
     val accent = LocalMeowAccent.current
@@ -805,15 +818,22 @@ internal fun LyricsPanel(
         if (lyrics == null || lyrics.lines.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("No local lyrics found", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        if (isOnlineLoading) "Searching online lyrics..." else "No lyrics found",
+                        style = MaterialTheme.typography.titleLarge
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Place a matching .lrc/.txt file next to your song, import one, or paste lyrics manually.",
+                        "Local lyrics are checked first. Search online or add an LRC file.",
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(modifier = Modifier.height(14.dp))
+                    Button(onClick = onFindOnline, enabled = !isOnlineLoading) {
+                        Text(if (isOnlineLoading) "Searching..." else "Find Online Lyrics")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = onImport) { Text("Import LRC") }
                         OutlinedButton(onClick = onEdit) { Text("Write / Paste") }
