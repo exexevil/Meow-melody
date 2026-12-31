@@ -360,7 +360,7 @@ fun SettingsScreen(
                         SettingsSlider("Background Opacity (${(bg.opacity * 100).toInt()}%)", bg.opacity, 0.1f..0.85f) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(opacity = v)) }
                         }
-                        SettingsSlider("Target Frame Rate (${bg.targetFps.coerceIn(15, 45)} FPS)", bg.targetFps.coerceIn(15, 45).toFloat(), 15f..45f) { v ->
+                        SettingsSlider("Target Frame Rate (${bg.targetFps.coerceIn(15, 60)} FPS)", bg.targetFps.coerceIn(15, 60).toFloat(), 15f..60f) { v ->
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(targetFps = v.toInt())) }
                         }
                         SettingsToggle("Adapt to OS Battery Saver", bg.respectBatterySaver) { v ->
@@ -779,7 +779,7 @@ fun SettingsScreen(
             }
 
             // 9. Accessibility & Performance
-            if (shouldShow(SettingsCategory.ACCESSIBILITY, "performance mode adaptive low power reduced motion haptics")) {
+            if (shouldShow(SettingsCategory.ACCESSIBILITY, "performance mode full performance 60 fps adaptive low power reduced motion haptics")) {
                 item(key = "cat_accessibility") {
                     SettingsCard("9. Accessibility & Performance") {
                         Text("Performance Mode ($performanceLabel)", style = MaterialTheme.typography.labelMedium)
@@ -799,7 +799,11 @@ fun SettingsScreen(
                             }
                         }
                         Text(
-                            "Auto mode detects low-RAM devices (such as 3–4 GB Android 13 phones) to keep scrolling smooth, artwork decoding light, and ambient visualizers battery-friendly. All controls carry clear accessibility labels and optional haptics.",
+                            if (customization.performanceMode == PerformanceMode.FULL_PERFORMANCE) {
+                                "Full Performance raises app visual targets up to 60 FPS and bypasses adaptive device-tier and Battery Saver caps. It can increase battery use and device temperature. Android thermal protection, lifecycle handling, and Reduced Motion remain respected."
+                            } else {
+                                "Auto mode detects device capability to balance scrolling, artwork memory, and animated effects. Full Performance is an opt-in higher-power mode; choose Auto for adaptive behavior and lower heat and battery use."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
