@@ -1,20 +1,5 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Cat-eared acoustic silhouette + glowing eighth-note -->
-    <path
-        android:fillColor="#E8A47C"
-        android:pathData="M34,42 L39,28 L49,36 Q54,35 59,36 L69,28 L74,42 Q80,49 78,61 Q75,77 54,78 Q33,77 30,61 Q28,49 34,42 Z" />
-    <path
-        android:fillColor="#11141B"
-        android:pathData="M38,45 L41,35 L48,40 Q54,39 60,40 L67,35 L70,45 Q74,51 73,60 Q70,72 54,73 Q38,72 35,60 Q34,51 38,45 Z" />
-    <!-- Centered musical eighth note -->
-    <path
-        android:fillColor="#F4F5F7"
-        android:pathData="M56,43 L56,60.5 A5.5,4.8 0 1,1 52.5,56.5 L52.5,43 L66,40 L66,47 L56,49 Z" />
-    <path
-        android:fillColor="#E8A47C"
-        android:pathData="M62,48 L62,64 A4.2,3.7 0 1,1 59.5,60.7 L59.5,48.6 Z" />
-</vector>
+<?xml version="1.0" encoding="utf-8"?>
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:gravity="fill"
+    android:filter="true"
+    android:src="@drawable/ic_launcher_foreground_art" />
