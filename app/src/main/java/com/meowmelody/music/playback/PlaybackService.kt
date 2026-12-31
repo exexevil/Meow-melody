@@ -374,12 +374,27 @@ class PlaybackService : MediaLibraryService() {
         snapshotSaveJob?.cancel()
         snapshotSaveJob = serviceScope.launch {
             delay(800L)
-            if (!::player.isInitialized || player.mediaItemCount == 0) return@launch
-            val ids = ArrayList<Long>(player.mediaItemCount)
-            for (i in 0 until player.mediaItemCount) {
-                player.getMediaItemAt(i).mediaId.toLongOrNull()?.let { ids.add(it) }
+            if (!::player.isInitialized) return@launch
+
+            val itemCount = player.mediaItemCount
+            if (itemCount == 0) {
+                queueRepository.clearActiveSnapshot()
+                return@launch
             }
-            if (ids.isEmpty()) return@launch
+
+            val ids = ArrayList<Long>(itemCount)
+            for (i in 0 until itemCount) {
+                player.getMediaItemAt(i).mediaId.toLongOrNull()?.let(ids::add)
+            }
+
+            // A snapshot must represent the entire queue in the same index order.
+            // Partial snapshots (e.g. external content URIs mixed with library tracks)
+            // would otherwise restore a different queue and a wrong current-track index.
+            if (ids.size != itemCount) {
+                queueRepository.clearActiveSnapshot()
+                return@launch
+            }
+
             val idx = player.currentMediaItemIndex.coerceIn(0, ids.lastIndex)
             val pos = player.currentPosition.coerceAtLeast(0L)
             val shuffled = player.shuffleModeEnabled
