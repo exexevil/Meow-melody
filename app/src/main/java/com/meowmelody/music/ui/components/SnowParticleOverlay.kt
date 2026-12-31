@@ -1,5 +1,6 @@
 package com.meowmelody.music.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -7,7 +8,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -22,6 +22,7 @@ import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 private data class SnowflakeSeed(
@@ -32,6 +33,56 @@ private data class SnowflakeSeed(
     val swaySpeed: Float,
     val phase: Float
 )
+
+internal data class SnowAnimationPolicy(
+    val shouldAnimate: Boolean,
+    val particleCount: Int,
+    val targetFps: Int
+)
+
+/**
+ * Android's zero animator-duration scale and Battery Saver are quality hints, not a reason to
+ * freeze this ambient effect. Keep motion active and lower its workload instead.
+ */
+internal fun resolveSnowAnimationPolicy(
+    tier: DeviceTier,
+    requestedFps: Int,
+    visible: Boolean,
+    isForeground: Boolean,
+    animationsEnabled: Boolean,
+    reducedMotion: Boolean,
+    systemAnimatorDisabled: Boolean,
+    isPowerSaveMode: Boolean
+): SnowAnimationPolicy {
+    val baseCount = when (tier) {
+        DeviceTier.LOW_END -> 26
+        DeviceTier.MID_RANGE -> 42
+        DeviceTier.HIGH_END -> 56
+    }
+    val tierFpsLimit = when (tier) {
+        DeviceTier.LOW_END -> 22
+        DeviceTier.MID_RANGE -> 28
+        DeviceTier.HIGH_END -> 30
+    }
+
+    val normalFps = minOf(tierFpsLimit, requestedFps.coerceIn(18, 45)).coerceAtLeast(18)
+    val fps = when {
+        isPowerSaveMode -> minOf(normalFps, 15)
+        systemAnimatorDisabled -> minOf(normalFps, 18)
+        else -> normalFps
+    }
+    val particleCount = when {
+        isPowerSaveMode -> (baseCount / 2).coerceAtLeast(12)
+        systemAnimatorDisabled -> (baseCount * 3 / 4).coerceAtLeast(12)
+        else -> baseCount
+    }
+
+    return SnowAnimationPolicy(
+        shouldAnimate = visible && isForeground && animationsEnabled && !reducedMotion,
+        particleCount = particleCount,
+        targetFps = fps
+    )
+}
 
 /**
  * Lightweight app-wide snowfall. It reuses the player's shared PCM/FFT feature stream,
@@ -52,21 +103,32 @@ fun SnowParticleOverlay(
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     val isForeground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val systemConstraints = rememberSystemLightingConstraints()
-    val shouldAnimate = visible &&
-        isForeground &&
-        animationsEnabled &&
-        !reducedMotion &&
-        !systemConstraints.systemAnimatorDisabled &&
-        !systemConstraints.isPowerSaveMode
 
-    val particleCount = remember(performanceProfile.tier, systemConstraints.isPowerSaveMode) {
-        val baseCount = when (performanceProfile.tier) {
-            DeviceTier.LOW_END -> 26
-            DeviceTier.MID_RANGE -> 42
-            DeviceTier.HIGH_END -> 56
-        }
-        if (systemConstraints.isPowerSaveMode) (baseCount / 2).coerceAtLeast(12) else baseCount
+    val policy = remember(
+        performanceProfile.tier,
+        performanceProfile.visualizerTargetFps,
+        visible,
+        isForeground,
+        animationsEnabled,
+        reducedMotion,
+        systemConstraints.systemAnimatorDisabled,
+        systemConstraints.isPowerSaveMode
+    ) {
+        resolveSnowAnimationPolicy(
+            tier = performanceProfile.tier,
+            requestedFps = performanceProfile.visualizerTargetFps,
+            visible = visible,
+            isForeground = isForeground,
+            animationsEnabled = animationsEnabled,
+            reducedMotion = reducedMotion,
+            systemAnimatorDisabled = systemConstraints.systemAnimatorDisabled,
+            isPowerSaveMode = systemConstraints.isPowerSaveMode
+        )
     }
+
+    val shouldAnimate = policy.shouldAnimate
+    val particleCount = policy.particleCount
+    val targetFps = policy.targetFps
 
     val seeds = remember(particleCount) {
         List(particleCount) { index ->
@@ -85,14 +147,6 @@ fun SnowParticleOverlay(
         initialValue = MusicVisualFeatures.IDLE
     )
     val phaseSeconds = remember { mutableFloatStateOf(0f) }
-    val targetFps = remember(performanceProfile.tier, performanceProfile.visualizerTargetFps) {
-        val tierLimit = when (performanceProfile.tier) {
-            DeviceTier.LOW_END -> 22
-            DeviceTier.MID_RANGE -> 28
-            DeviceTier.HIGH_END -> 30
-        }
-        minOf(tierLimit, performanceProfile.visualizerTargetFps.coerceAtLeast(18)).coerceAtLeast(18)
-    }
 
     val wantsAudioFeatures = shouldAnimate && playbackIsPlaying
 
@@ -103,23 +157,23 @@ fun SnowParticleOverlay(
         }
     }
 
+    // Use elapsed-time updates rather than relying on a display-frame callback. This keeps the
+    // animation clock reliable across refresh-rate changes and low-power frame throttling.
     LaunchedEffect(shouldAnimate, targetFps) {
         if (!shouldAnimate) return@LaunchedEffect
-        val frameIntervalNs = 1_000_000_000L / targetFps
-        var lastFrameNs = 0L
+
+        val frameIntervalMs = (1000L / targetFps).coerceAtLeast(33L)
+        val maxElapsedNs = frameIntervalMs * 3L * 1_000_000L
+        var lastFrameNs = SystemClock.elapsedRealtimeNanos()
+
         while (isActive) {
-            withFrameNanos { frameNs ->
-                if (lastFrameNs == 0L) {
-                    lastFrameNs = frameNs
-                } else {
-                    val elapsedNs = (frameNs - lastFrameNs).coerceAtLeast(0L)
-                    if (elapsedNs >= frameIntervalNs) {
-                        val deltaSeconds = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.10f)
-                        phaseSeconds.floatValue = (phaseSeconds.floatValue + deltaSeconds) % 120f
-                        lastFrameNs = frameNs
-                    }
-                }
-            }
+            delay(frameIntervalMs)
+            val nowNs = SystemClock.elapsedRealtimeNanos()
+            val elapsedNs = (nowNs - lastFrameNs).coerceIn(0L, maxElapsedNs)
+            lastFrameNs = nowNs
+
+            val deltaSeconds = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.10f)
+            phaseSeconds.floatValue = (phaseSeconds.floatValue + deltaSeconds) % 120f
         }
     }
 
