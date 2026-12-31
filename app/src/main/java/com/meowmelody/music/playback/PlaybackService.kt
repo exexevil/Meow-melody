@@ -41,6 +41,7 @@ import com.meowmelody.music.data.toDomain
 import com.meowmelody.music.audio.BalanceAndMonoAudioProcessor
 import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.domain.PlaybackPrefs
+import com.meowmelody.music.domain.PlaybackVolumeMath
 import com.meowmelody.music.domain.RepeatMode
 import com.meowmelody.music.domain.SleepTimerMode
 import com.meowmelody.music.widgets.BaseMeowMelodyWidgetProvider
@@ -100,6 +101,7 @@ class PlaybackService : MediaLibraryService() {
     private var currentPrefs = PlaybackPrefs()
     private var sleepVolumeScale = 1f
     private var baseUserVolume = 1f
+    private var fadeVolumeScale = 1f
     private var visualizerRequestedActive = false
     private var hasPausedOnceThisSession = false
     private var consecutiveErrorCount = 0
@@ -138,6 +140,7 @@ class PlaybackService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        PlaybackServiceBridge.updatePlaybackVolume(baseUserVolume)
 
         // Default to battery-friendly audio offload preference until visualizer UI opens
         applyAudioOffloadPreference(visualizerNeedsPcm = false)
@@ -609,7 +612,7 @@ class PlaybackService : MediaLibraryService() {
                         return@launch
                     }
                     val progress = step.toFloat() / schedule.steps.toFloat()
-                    val targetVol = baseUserVolume * sleepVolumeScale
+                    val targetVol = PlaybackVolumeMath.effectiveVolume(baseUserVolume, sleepVolumeScale, fadeVolumeScale)
                     player.volume = ((1f - progress) * targetVol).coerceIn(0f, 1f)
                     deck.volume = (progress * targetVol).coerceIn(0f, 1f)
                     visualizerEngine.setCrossfadeMix(progress)
@@ -650,19 +653,24 @@ class PlaybackService : MediaLibraryService() {
         cancelActiveCrossfade("fade_pause")
         val fadeMs = currentPrefs.fadeOutOnPauseMs
         if (fadeMs <= 0 || !player.isPlaying) {
+            fadeJob?.cancel()
+            fadeVolumeScale = 1f
             player.pause()
+            applyEffectiveVolume()
             return
         }
         fadeJob?.cancel()
         fadeJob = serviceScope.launch {
             val steps = (fadeMs / 25).coerceIn(4, 16)
-            val startVol = player.volume
+            val startScale = fadeVolumeScale
             val delayMs = (fadeMs.toLong() / steps.toLong()).coerceAtLeast(16L)
             for (i in 1..steps) {
-                player.volume = (startVol * (1f - i.toFloat() / steps.toFloat())).coerceIn(0f, 1f)
+                fadeVolumeScale = (startScale * (1f - i.toFloat() / steps.toFloat())).coerceIn(0f, 1f)
+                applyEffectiveVolume()
                 delay(delayMs)
             }
             player.pause()
+            fadeVolumeScale = 1f
             applyEffectiveVolume()
         }
     }
@@ -675,15 +683,15 @@ class PlaybackService : MediaLibraryService() {
             for (i in 0..steps) {
                 if (!isActive || crossfadeMachine.isActive) break
                 val p = i.toFloat() / steps.toFloat()
-                val v = from + (to - from) * p
-                player.volume = (v * baseUserVolume * sleepVolumeScale).coerceIn(0f, 1f)
+                fadeVolumeScale = (from + (to - from) * p).coerceIn(0f, 1f)
+                applyEffectiveVolume()
                 delay(stepDelay)
             }
         }
     }
 
     private fun applyEffectiveVolume() {
-        player.volume = (baseUserVolume * sleepVolumeScale).coerceIn(0f, 1f)
+        player.volume = PlaybackVolumeMath.effectiveVolume(baseUserVolume, sleepVolumeScale, fadeVolumeScale)
     }
 
     private fun updateWidgetsFromPlayer() {
@@ -759,6 +767,7 @@ class PlaybackService : MediaLibraryService() {
                         add(SessionCommand(CMD_FADE_PAUSE, Bundle.EMPTY))
                         add(SessionCommand(CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY))
                         add(SessionCommand(CMD_SET_AUDIO_BALANCE, Bundle.EMPTY))
+                        add(SessionCommand(CMD_SET_PLAYBACK_VOLUME, Bundle.EMPTY))
                         add(SessionCommand(CMD_RESTORE_QUEUE, Bundle.EMPTY))
                     }
                 }
@@ -829,6 +838,13 @@ class PlaybackService : MediaLibraryService() {
                     val mono = args.getBoolean(EXTRA_MONO_AUDIO, currentPrefs.monoAudio)
                     mainBalanceProcessor.updateSettings(bal, mono)
                     crossfadeBalanceProcessor.updateSettings(bal, mono)
+                }
+                CMD_SET_PLAYBACK_VOLUME -> {
+                    baseUserVolume = PlaybackVolumeMath.clamp(
+                        args.getFloat(EXTRA_PLAYBACK_VOLUME, baseUserVolume)
+                    )
+                    PlaybackServiceBridge.updatePlaybackVolume(baseUserVolume)
+                    applyEffectiveVolume()
                 }
                 CMD_RESTORE_QUEUE -> {
                     val qid = args.getString(EXTRA_QUEUE_ID, QueueRepository.ACTIVE_QUEUE_ID)
@@ -1120,6 +1136,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_FADE_PAUSE = "com.meowmelody.music.CMD_FADE_PAUSE"
         const val CMD_SET_VISUALIZER_ACTIVE = "com.meowmelody.music.CMD_SET_VISUALIZER_ACTIVE"
         const val CMD_SET_AUDIO_BALANCE = "com.meowmelody.music.CMD_SET_AUDIO_BALANCE"
+        const val CMD_SET_PLAYBACK_VOLUME = "com.meowmelody.music.CMD_SET_PLAYBACK_VOLUME"
         const val CMD_RESTORE_QUEUE = "com.meowmelody.music.CMD_RESTORE_QUEUE"
 
         const val EXTRA_TIMER_MODE = "timer_mode"
@@ -1128,12 +1145,16 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_VISUALIZER_ACTIVE = "visualizer_active"
         const val EXTRA_STEREO_BALANCE = "stereo_balance"
         const val EXTRA_MONO_AUDIO = "mono_audio"
+        const val EXTRA_PLAYBACK_VOLUME = "playback_volume"
         const val EXTRA_QUEUE_ID = "queue_id"
         const val EXTRA_AUTO_PLAY = "auto_play"
     }
 }
 
 object PlaybackServiceBridge {
+    private val _playbackVolume = MutableStateFlow(1f)
+    val playbackVolume: StateFlow<Float> = _playbackVolume.asStateFlow()
+
     private val _sleepTimerState = MutableStateFlow(SleepTimerState())
     val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState.asStateFlow()
 
@@ -1142,6 +1163,10 @@ object PlaybackServiceBridge {
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    fun updatePlaybackVolume(volume: Float) {
+        _playbackVolume.value = PlaybackVolumeMath.clamp(volume)
+    }
 
     fun updateSleepTimerState(state: SleepTimerState) {
         _sleepTimerState.value = state

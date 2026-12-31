@@ -25,6 +25,12 @@ class PlaybackVolumeMathTest {
     }
 
     @Test
+    fun sleepAndFadeScalesRemainMultipliersOfUserVolume() {
+        assertEquals(0.1f, PlaybackVolumeMath.effectiveVolume(0.8f, 0.5f, 0.25f), 0.001f)
+        assertEquals(0f, PlaybackVolumeMath.effectiveVolume(0f, 0.5f, 0.25f), 0f)
+    }
+
+    @Test
     fun invalidPointerGeometryFallsBackToFullVolume() {
         assertEquals(1f, PlaybackVolumeMath.fromVerticalPosition(50f, 0f), 0f)
         assertEquals(1f, PlaybackVolumeMath.fromVerticalPosition(Float.NaN, 100f), 0f)
