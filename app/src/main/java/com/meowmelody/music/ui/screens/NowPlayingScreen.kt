@@ -162,6 +162,7 @@ fun NowPlayingScreen(
         bgCfg,
         metadataState.isPlaying,
         performanceProfile.tier,
+        performanceProfile.fullPerformanceMode,
         custom.animationSettings.reducedMotion,
         sysConstraints.systemAnimatorDisabled,
         sysConstraints.isPowerSaveMode
@@ -175,11 +176,12 @@ fun NowPlayingScreen(
             audioEnergy = 0f,
             beatPulse = 0f,
             deviceTier = performanceProfile.tier,
-            requestedFps = bgCfg.targetFps,
-            lowPowerMode = bgCfg.lowPowerMode,
+            requestedFps = if (performanceProfile.fullPerformanceMode) 60 else bgCfg.targetFps,
+            lowPowerMode = bgCfg.lowPowerMode && !performanceProfile.fullPerformanceMode,
             reducedMotion = custom.animationSettings.reducedMotion || bgCfg.reducedMotion || sysConstraints.systemAnimatorDisabled,
             batterySaverActive = sysConstraints.isPowerSaveMode,
-            respectBatterySaver = bgCfg.respectBatterySaver
+            respectBatterySaver = bgCfg.respectBatterySaver,
+            fullPerformanceMode = performanceProfile.fullPerformanceMode
         )
     }
 
@@ -201,14 +203,16 @@ fun NowPlayingScreen(
         playerCfg.visualizer.barCount,
         playerCfg.visualizer.sensitivity,
         effectiveFps,
-        playerCfg.visualizer.lowPowerMode
+        playerCfg.visualizer.lowPowerMode,
+        performanceProfile.fullPerformanceMode
     ) {
         visualizerEngine.configure(
             enabled = playerCfg.visualizer.enabled,
             barCount = playerCfg.visualizer.barCount,
             sensitivity = playerCfg.visualizer.sensitivity,
             targetFps = effectiveFps,
-            lowPower = playerCfg.visualizer.lowPowerMode
+            lowPower = playerCfg.visualizer.lowPowerMode && !performanceProfile.fullPerformanceMode,
+            fullPerformanceMode = performanceProfile.fullPerformanceMode
         )
     }
 
