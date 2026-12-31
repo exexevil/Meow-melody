@@ -165,9 +165,18 @@ class PlaybackController(
         for (cmd in pending) {
             when (cmd) {
                 is PlaybackHelpers.PendingCommand.PlayTracks -> {
-                    val tracks = cmd.trackIds.mapNotNull { cachedTrackMap[it] }
-                    if (tracks.isNotEmpty()) {
-                        executePlayTracks(player, tracks, cmd.startIndex, cmd.shuffle)
+                    val indexedTracks = cmd.trackIds.mapIndexedNotNull { index, id ->
+                        cachedTrackMap[id]?.let { index to it }
+                    }
+                    if (indexedTracks.isNotEmpty()) {
+                        val startEntry = indexedTracks.indexOfFirst { it.first >= cmd.startIndex }
+                            .takeIf { it >= 0 } ?: indexedTracks.lastIndex
+                        executePlayTracks(
+                            player,
+                            indexedTracks.map { it.second },
+                            startEntry,
+                            cmd.shuffle
+                        )
                     }
                 }
                 is PlaybackHelpers.PendingCommand.PlaySingleUri -> {
@@ -418,16 +427,25 @@ class PlaybackController(
             connect()
             return
         }
-        val tracks = queue.trackIds.mapNotNull { cachedTrackMap[it] }
-        if (tracks.isEmpty()) {
+        val indexedTracks = queue.trackIds.mapIndexedNotNull { index, id ->
+            cachedTrackMap[id]?.let { index to it }
+        }
+        if (indexedTracks.isEmpty()) {
             sendRestoreQueueCommand(player, queue.id, autoPlay)
             return
         }
         externalTrackCache = null
         dismissError()
-        val items = tracks.map { it.toMediaItem() }
-        val safeIdx = queue.currentIndex.coerceIn(0, items.lastIndex)
-        player.setMediaItems(items, safeIdx, queue.currentPositionMs.coerceAtLeast(0L))
+        val startEntry = indexedTracks.indexOfFirst { it.first >= queue.currentIndex }
+            .takeIf { it >= 0 } ?: indexedTracks.lastIndex
+        val startOriginalIndex = indexedTracks[startEntry].first
+        val startPositionMs = if (startOriginalIndex == queue.currentIndex) {
+            queue.currentPositionMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val items = indexedTracks.map { it.second.toMediaItem() }
+        player.setMediaItems(items, startEntry, startPositionMs)
         player.shuffleModeEnabled = queue.isShuffled
         player.repeatMode = when (queue.repeatMode) {
             RepeatMode.ONE -> Player.REPEAT_MODE_ONE
