@@ -2,6 +2,7 @@ package com.meowmelody.music.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -120,13 +121,15 @@ fun GlobalReactiveBackground(
         BackgroundColorSource.AMBIENT_MONOCHROME -> Color(0xFF232834)
     }
 
-    val colorA by animateColorAsState(targetColorA, animationSpec = tween(900), label = "bg_cA")
-    val colorB by animateColorAsState(targetColorB, animationSpec = tween(1100), label = "bg_cB")
-
     if (!lightingActive) {
         Box(modifier = modifier.fillMaxSize().background(baseBg))
         return
     }
+
+    // Keep animated color reads in the draw phase: color tween frames should invalidate
+    // only this background layer, not recompose its surrounding UI tree.
+    val colorAState = animateColorAsState(targetColorA, animationSpec = tween(900), label = "bg_cA")
+    val colorBState = animateColorAsState(targetColorB, animationSpec = tween(1100), label = "bg_cB")
 
     val featuresState = visualizerEngine.features.collectAsStateWithLifecycle()
     val initialSpec = remember(
@@ -153,22 +156,19 @@ fun GlobalReactiveBackground(
     }
 
     if (initialSpec.isStaticFallback) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(baseBg)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            colorA.copy(alpha = initialSpec.primaryGlowAlpha),
-                            colorB.copy(alpha = initialSpec.secondaryGlowAlpha * 0.65f),
-                            Color.Transparent
-                        ),
-                        center = Offset(240f, 180f),
-                        radius = 960f
-                    )
+        Canvas(modifier = modifier.fillMaxSize().background(baseBg)) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colorAState.value.copy(alpha = initialSpec.primaryGlowAlpha),
+                        colorBState.value.copy(alpha = initialSpec.secondaryGlowAlpha * 0.65f),
+                        Color.Transparent
+                    ),
+                    center = Offset(240f, 180f),
+                    radius = 960f
                 )
-        )
+            )
+        }
         return
     }
 
@@ -177,14 +177,22 @@ fun GlobalReactiveBackground(
     LaunchedEffect(isForeground, initialSpec.targetFps, lightingActive) {
         if (!isForeground || !lightingActive || initialSpec.targetFps <= 0) return@LaunchedEffect
         val stepMs = (1000L / initialSpec.targetFps).coerceAtLeast(22L) // Never exceeds ~45 FPS
+        val maxElapsedNs = stepMs * 1_000_000L * 3L
+        var lastFrameNs = SystemClock.elapsedRealtimeNanos()
         while (isActive) {
+            val nowNs = SystemClock.elapsedRealtimeNanos()
+            val elapsedNs = (nowNs - lastFrameNs).coerceIn(0L, maxElapsedNs)
+            lastFrameNs = nowNs
+
             val f = featuresState.value
             val speedBoost = if (f.isPlaying) {
                 (0.95f + f.energyEnvelope * 1.25f + f.beatPulse * 0.65f)
             } else {
                 0.18f // Gentle restful breath when paused
             }
-            phase = (phase + 0.011f * speedBoost) % (2f * PI.toFloat())
+            // Time-based motion keeps perceived speed consistent across device FPS tiers
+            // and avoids slowing down when a frame misses its ideal delay.
+            phase = (phase + 0.495f * speedBoost * (elapsedNs / 1_000_000_000f)) % (2f * PI.toFloat())
             delay(stepMs)
         }
     }
@@ -202,6 +210,8 @@ fun GlobalReactiveBackground(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
+        val colorA = colorAState.value
+        val colorB = colorBState.value
         val features: MusicVisualFeatures = featuresState.value
         val spec = LightingMath.resolveLightingFrameSpec(
             mode = settings.lightingMode,

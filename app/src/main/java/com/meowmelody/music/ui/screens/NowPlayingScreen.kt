@@ -140,8 +140,6 @@ fun NowPlayingScreen(
     val accent = LocalMeowAccent.current
     val isDarkBackdrop = MaterialTheme.colorScheme.background.luminance() < 0.45f
     val sysConstraints = rememberSystemLightingConstraints()
-    val featuresState = visualizerEngine.features.collectAsStateWithLifecycle()
-
     var artworkHaloColor by remember { mutableStateOf<Color?>(null) }
     LaunchedEffect(track.artworkUri, playerCfg.dynamicArtworkColors, bgCfg.lightingMode, bgCfg.artworkHaloEnabled, isDarkBackdrop) {
         if (playerCfg.dynamicArtworkColors && bgCfg.lightingMode != AnimatedLightingMode.OFF && !track.artworkUri.isNullOrBlank()) {
@@ -151,21 +149,33 @@ fun NowPlayingScreen(
         }
     }
     val effectiveAccent = artworkHaloColor ?: accent
-    val lightingSpec = LightingMath.resolveLightingFrameSpec(
-        mode = bgCfg.lightingMode,
-        lightingIntensity = bgCfg.lightingIntensity,
-        backgroundEnabled = bgCfg.enabled,
-        baseOpacity = bgCfg.opacity,
-        isPlaying = metadataState.isPlaying,
-        audioEnergy = featuresState.value.energyEnvelope,
-        beatPulse = featuresState.value.beatPulse,
-        deviceTier = performanceProfile.tier,
-        requestedFps = bgCfg.targetFps,
-        lowPowerMode = bgCfg.lowPowerMode,
-        reducedMotion = custom.animationSettings.reducedMotion || bgCfg.reducedMotion || sysConstraints.systemAnimatorDisabled,
-        batterySaverActive = sysConstraints.isPowerSaveMode,
-        respectBatterySaver = bgCfg.respectBatterySaver
-    )
+    // This spec controls static layout/visibility and device-tier decisions. Keep it independent
+    // from the high-frequency visualizer feature stream; reactive beat data is consumed by the
+    // dedicated visualizer/background draw layers instead of recomposing the whole player.
+    val lightingSpec = remember(
+        bgCfg,
+        metadataState.isPlaying,
+        performanceProfile.tier,
+        custom.animationSettings.reducedMotion,
+        sysConstraints.systemAnimatorDisabled,
+        sysConstraints.isPowerSaveMode
+    ) {
+        LightingMath.resolveLightingFrameSpec(
+            mode = bgCfg.lightingMode,
+            lightingIntensity = bgCfg.lightingIntensity,
+            backgroundEnabled = bgCfg.enabled,
+            baseOpacity = bgCfg.opacity,
+            isPlaying = metadataState.isPlaying,
+            audioEnergy = 0f,
+            beatPulse = 0f,
+            deviceTier = performanceProfile.tier,
+            requestedFps = bgCfg.targetFps,
+            lowPowerMode = bgCfg.lowPowerMode,
+            reducedMotion = custom.animationSettings.reducedMotion || bgCfg.reducedMotion || sysConstraints.systemAnimatorDisabled,
+            batterySaverActive = sysConstraints.isPowerSaveMode,
+            respectBatterySaver = bgCfg.respectBatterySaver
+        )
+    }
 
     var showLyrics by remember { mutableStateOf(false) }
     var showLyricsEditor by remember { mutableStateOf(false) }
@@ -748,7 +758,13 @@ internal fun LyricsPanel(
 
     LaunchedEffect(activeIdx) {
         val recentlyScrolledManually = (System.currentTimeMillis() - lastManualScrollMs) < 3_000L
-        if (activeIdx >= 0 && !listState.isScrollInProgress && !recentlyScrolledManually) {
+        val activeLineAlreadyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == activeIdx }
+        if (
+            activeIdx >= 0 &&
+            !activeLineAlreadyVisible &&
+            !listState.isScrollInProgress &&
+            !recentlyScrolledManually
+        ) {
             listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
         }
     }
