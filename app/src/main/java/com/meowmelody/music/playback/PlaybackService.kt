@@ -686,9 +686,9 @@ class PlaybackService : MediaLibraryService() {
         val saved = queueRepository.getQueueById(queueId) ?: return null
         if (saved.trackIds.isEmpty()) return null
         val allTracks = container.database.trackDao().getAllTracks().associateBy { it.id }
-        val items = saved.trackIds.mapNotNull { id ->
-            val entity = allTracks[id] ?: return@mapNotNull null
-            MediaItem.Builder()
+        val indexedItems = saved.trackIds.mapIndexedNotNull { index, id ->
+            val entity = allTracks[id] ?: return@mapIndexedNotNull null
+            index to MediaItem.Builder()
                 .setMediaId(entity.id.toString())
                 .setUri(Uri.parse(entity.contentUri))
                 .setMediaMetadata(
@@ -703,12 +703,21 @@ class PlaybackService : MediaLibraryService() {
                 )
                 .build()
         }
-        if (items.isEmpty()) return null
-        val safeIdx = saved.currentIndex.coerceIn(0, items.lastIndex)
-        return MediaSession.MediaItemsWithStartPosition(
-            items,
-            safeIdx,
+        if (indexedItems.isEmpty()) return null
+
+        // Missing tracks compact the restored list. Preserve the intended current track when
+        // possible; otherwise resume from the next available item (or the last one) at position 0.
+        val startEntry = indexedItems.indexOfFirst { it.first >= saved.currentIndex }
+            .takeIf { it >= 0 } ?: indexedItems.lastIndex
+        val startPositionMs = if (indexedItems[startEntry].first == saved.currentIndex) {
             saved.currentPositionMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return MediaSession.MediaItemsWithStartPosition(
+            indexedItems.map { it.second },
+            startEntry,
+            startPositionMs
         )
     }
 
