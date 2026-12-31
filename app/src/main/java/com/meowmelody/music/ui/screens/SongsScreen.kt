@@ -55,6 +55,7 @@ import com.meowmelody.music.domain.SortOrder
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.ui.components.EmptyStateView
 import com.meowmelody.music.ui.components.SongRow
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -257,7 +258,7 @@ fun SongsScreen(
                 )
             } else {
                 LazyColumn(
-                    // Keep Compose's platform-default fling curve for natural finger-to-list motion.
+                    flingBehavior = currentMeowFlingBehavior(),
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
@@ -265,7 +266,6 @@ fun SongsScreen(
                         end = if (alphabetJumpMap.size > 3) 26.dp else 6.dp,
                         bottom = 140.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     itemsIndexed(
                         items = sorted,
@@ -314,7 +314,7 @@ fun SongsScreen(
                         color = accent,
                         modifier = Modifier
                             .clickable {
-                                scope.launch { listState.animateScrollToItem(targetIdx) }
+                                scope.launch { listState.scrollToItem(targetIdx) }
                             }
                             .padding(horizontal = 4.dp, vertical = 1.dp)
                     )
