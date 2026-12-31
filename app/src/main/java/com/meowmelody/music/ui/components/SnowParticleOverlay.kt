@@ -96,7 +96,7 @@ fun SnowParticleOverlay(
 
     val wantsAudioFeatures = shouldAnimate && playbackIsPlaying
 
-    DisposableEffect(onAudioDemandChanged, wantsAudioFeatures) {
+    DisposableEffect(wantsAudioFeatures) {
         onAudioDemandChanged(wantsAudioFeatures)
         onDispose {
             onAudioDemandChanged(false)
