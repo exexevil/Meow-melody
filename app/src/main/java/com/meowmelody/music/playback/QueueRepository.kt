@@ -29,6 +29,10 @@ class QueueRepository(private val database: AppDatabase) {
 
     suspend fun getActiveSnapshot(): NamedQueue? = getQueueById(ACTIVE_QUEUE_ID)
 
+    suspend fun clearActiveSnapshot() = withContext(Dispatchers.IO) {
+        database.queueDao().deleteQueue(ACTIVE_QUEUE_ID)
+    }
+
     suspend fun saveActiveSnapshot(
         trackIds: List<Long>,
         currentIndex: Int,
@@ -37,7 +41,10 @@ class QueueRepository(private val database: AppDatabase) {
         repeatMode: RepeatMode,
         sourceLabel: String = "Active Queue"
     ) {
-        if (trackIds.isEmpty()) return
+        if (trackIds.isEmpty()) {
+            clearActiveSnapshot()
+            return
+        }
         val safeIdx = currentIndex.coerceIn(0, trackIds.lastIndex)
         saveQueue(
             NamedQueue(
