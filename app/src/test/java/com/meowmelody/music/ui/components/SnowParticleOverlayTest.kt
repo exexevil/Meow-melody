@@ -115,4 +115,22 @@ class SnowParticleOverlayTest {
         assertFalse(hiddenPolicy.shouldAnimate)
         assertFalse(backgroundPolicy.shouldAnimate)
     }
+    @Test
+    fun `full performance bypasses tier and battery saver caps`() {
+        val policy = resolveSnowAnimationPolicy(
+            tier = DeviceTier.LOW_END,
+            requestedFps = 60,
+            visible = true,
+            isForeground = true,
+            animationsEnabled = true,
+            reducedMotion = false,
+            systemAnimatorDisabled = false,
+            isPowerSaveMode = true,
+            fullPerformanceMode = true
+        )
+
+        assertTrue(policy.shouldAnimate)
+        assertEquals(60, policy.targetFps)
+        assertEquals(72, policy.particleCount)
+    }
 }
