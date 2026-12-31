@@ -51,6 +51,7 @@ object DevicePerformance {
     fun resolveProfile(context: Context, mode: PerformanceMode = PerformanceMode.AUTO): PerformanceProfile {
         val (hwTier, ramInfo) = detectHardwareTier(context)
         val (totalRamMb, isLowRam) = ramInfo
+        val isMemoryConstrained = isLowRam || totalRamMb in 1..4300
 
         val fullPerformanceMode = mode == PerformanceMode.FULL_PERFORMANCE
         val effectiveTier = when (mode) {
@@ -95,11 +96,11 @@ object DevicePerformance {
                 enableLiveBlur = supportsHardwareBlur,
                 // Full Performance raises rendering budgets but preserves a low-RAM
                 // image/cache budget so opting in does not invite avoidable OOM crashes.
-                allowRgb565 = fullPerformanceMode && isLowRam,
-                memoryCachePercent = if (fullPerformanceMode && isLowRam) 0.14 else if (fullPerformanceMode) 0.28 else 0.24,
+                allowRgb565 = fullPerformanceMode && isMemoryConstrained,
+                memoryCachePercent = if (fullPerformanceMode && isMemoryConstrained) 0.14 else if (fullPerformanceMode) 0.28 else 0.24,
                 diskCacheBytes = 160L * 1024L * 1024L,
                 visualizerTargetFps = if (fullPerformanceMode) 60 else 45,
-                crossfadeArtMs = if (fullPerformanceMode && isLowRam) 120 else 200,
+                crossfadeArtMs = if (fullPerformanceMode && isMemoryConstrained) 120 else 200,
                 label = if (fullPerformanceMode) "Full Performance" else "Full Quality",
                 fullPerformanceMode = fullPerformanceMode
             )
