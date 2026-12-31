@@ -19,13 +19,14 @@ data class LightingFrameSpec(
 /**
  * Pure, unit-testable lighting math governing Meow Melody's cohesive animated lighting system:
  * - Supports Off, Subtle, and Enhanced modes with bounded alpha guardrails so text never loses contrast.
- * - Adapts FPS strictly <= 45 FPS across hardware tiers (and <= 22 FPS on low-end / realme C31).
- * - Transitions peacefully to calm static lighting when Battery Saver or Reduced Motion is active.
+ * - Adapts FPS by hardware tier by default; opt-in Full Performance supports up to 60 FPS.
+ * - Adapts to Battery Saver by default; explicit Reduced Motion always remains respected.
  * - Settles softly when paused rather than running intense motion loops.
  */
 object LightingMath {
 
     const val MAX_LIGHTING_FPS = 45
+    const val MAX_PERFORMANCE_FPS = 60
     const val LOW_END_MAX_FPS = 22
     const val MID_RANGE_MAX_FPS = 30
 
@@ -42,7 +43,8 @@ object LightingMath {
         lowPowerMode: Boolean,
         reducedMotion: Boolean,
         batterySaverActive: Boolean,
-        respectBatterySaver: Boolean
+        respectBatterySaver: Boolean,
+        fullPerformanceMode: Boolean = false
     ): LightingFrameSpec {
         if (!backgroundEnabled || mode == AnimatedLightingMode.OFF) {
             return LightingFrameSpec(
@@ -57,7 +59,9 @@ object LightingMath {
             )
         }
 
-        val batteryThrottled = batterySaverActive && respectBatterySaver
+        // Full Performance bypasses app-level Battery Saver and device-tier caps.
+        // Explicit Reduced Motion remains authoritative.
+        val batteryThrottled = batterySaverActive && respectBatterySaver && !fullPerformanceMode
         val staticFallback = reducedMotion || batteryThrottled
 
         val safeIntensity = lightingIntensity.coerceIn(0.1f, 1.0f)
@@ -67,6 +71,7 @@ object LightingMath {
 
         val tierCapFps = when {
             staticFallback -> 0
+            fullPerformanceMode -> MAX_PERFORMANCE_FPS
             lowPowerMode || deviceTier == DeviceTier.LOW_END -> LOW_END_MAX_FPS
             deviceTier == DeviceTier.MID_RANGE -> MID_RANGE_MAX_FPS
             else -> MAX_LIGHTING_FPS

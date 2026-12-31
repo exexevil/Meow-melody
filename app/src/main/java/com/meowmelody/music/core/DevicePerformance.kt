@@ -21,7 +21,8 @@ data class PerformanceProfile(
     val diskCacheBytes: Long,
     val visualizerTargetFps: Int,
     val crossfadeArtMs: Int,
-    val label: String
+    val label: String,
+    val fullPerformanceMode: Boolean = false
 )
 
 /**
@@ -50,10 +51,13 @@ object DevicePerformance {
     fun resolveProfile(context: Context, mode: PerformanceMode = PerformanceMode.AUTO): PerformanceProfile {
         val (hwTier, ramInfo) = detectHardwareTier(context)
         val (totalRamMb, isLowRam) = ramInfo
+        val isMemoryConstrained = isLowRam || totalRamMb in 1..4300
 
+        val fullPerformanceMode = mode == PerformanceMode.FULL_PERFORMANCE
         val effectiveTier = when (mode) {
             PerformanceMode.AUTO -> hwTier
-            PerformanceMode.QUALITY -> DeviceTier.HIGH_END
+            PerformanceMode.QUALITY,
+            PerformanceMode.FULL_PERFORMANCE -> DeviceTier.HIGH_END
             PerformanceMode.BALANCED -> DeviceTier.MID_RANGE
             PerformanceMode.LOW_POWER -> DeviceTier.LOW_END
         }
@@ -90,12 +94,15 @@ object DevicePerformance {
                 totalRamMb = totalRamMb,
                 isLowRamFlag = isLowRam,
                 enableLiveBlur = supportsHardwareBlur,
-                allowRgb565 = false,
-                memoryCachePercent = 0.24,
+                // Full Performance raises rendering budgets but preserves a low-RAM
+                // image/cache budget so opting in does not invite avoidable OOM crashes.
+                allowRgb565 = fullPerformanceMode && isMemoryConstrained,
+                memoryCachePercent = if (fullPerformanceMode && isMemoryConstrained) 0.14 else if (fullPerformanceMode) 0.28 else 0.24,
                 diskCacheBytes = 160L * 1024L * 1024L,
-                visualizerTargetFps = 45,
-                crossfadeArtMs = 200,
-                label = "Full Quality"
+                visualizerTargetFps = if (fullPerformanceMode) 60 else 45,
+                crossfadeArtMs = if (fullPerformanceMode && isMemoryConstrained) 120 else 200,
+                label = if (fullPerformanceMode) "Full Performance" else "Full Quality",
+                fullPerformanceMode = fullPerformanceMode
             )
         }
     }

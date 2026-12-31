@@ -40,6 +40,11 @@ internal data class SnowAnimationPolicy(
     val targetFps: Int
 )
 
+internal fun resolveSnowFrameIntervalMs(targetFps: Int, fullPerformanceMode: Boolean): Long {
+    val minimumIntervalMs = if (fullPerformanceMode) 16L else 33L
+    return (1000L / targetFps.coerceIn(1, 60)).coerceAtLeast(minimumIntervalMs)
+}
+
 /**
  * Android's zero animator-duration scale and Battery Saver are quality hints, not a reason to
  * freeze this ambient effect. Keep motion active and lower its workload instead.
@@ -52,26 +57,36 @@ internal fun resolveSnowAnimationPolicy(
     animationsEnabled: Boolean,
     reducedMotion: Boolean,
     systemAnimatorDisabled: Boolean,
-    isPowerSaveMode: Boolean
+    isPowerSaveMode: Boolean,
+    fullPerformanceMode: Boolean = false
 ): SnowAnimationPolicy {
-    val baseCount = when (tier) {
-        DeviceTier.LOW_END -> 26
-        DeviceTier.MID_RANGE -> 42
-        DeviceTier.HIGH_END -> 56
+    val baseCount = when {
+        fullPerformanceMode -> when (tier) {
+            DeviceTier.LOW_END -> 72
+            DeviceTier.MID_RANGE -> 92
+            DeviceTier.HIGH_END -> 112
+        }
+        else -> when (tier) {
+            DeviceTier.LOW_END -> 26
+            DeviceTier.MID_RANGE -> 42
+            DeviceTier.HIGH_END -> 56
+        }
     }
-    val tierFpsLimit = when (tier) {
-        DeviceTier.LOW_END -> 22
-        DeviceTier.MID_RANGE -> 28
-        DeviceTier.HIGH_END -> 30
+    val tierFpsLimit = when {
+        fullPerformanceMode -> 60
+        tier == DeviceTier.LOW_END -> 22
+        tier == DeviceTier.MID_RANGE -> 28
+        else -> 30
     }
 
-    val normalFps = minOf(tierFpsLimit, requestedFps.coerceIn(18, 45)).coerceAtLeast(18)
+    val normalFps = minOf(tierFpsLimit, requestedFps.coerceIn(18, 60)).coerceAtLeast(18)
     val fps = when {
-        isPowerSaveMode -> minOf(normalFps, 15)
+        isPowerSaveMode && !fullPerformanceMode -> minOf(normalFps, 15)
         systemAnimatorDisabled -> minOf(normalFps, 18)
         else -> normalFps
     }
     val particleCount = when {
+        fullPerformanceMode -> baseCount
         isPowerSaveMode -> (baseCount / 2).coerceAtLeast(12)
         systemAnimatorDisabled -> (baseCount * 3 / 4).coerceAtLeast(12)
         else -> baseCount
@@ -112,7 +127,8 @@ fun SnowParticleOverlay(
         animationsEnabled,
         reducedMotion,
         systemConstraints.systemAnimatorDisabled,
-        systemConstraints.isPowerSaveMode
+        systemConstraints.isPowerSaveMode,
+        performanceProfile.fullPerformanceMode
     ) {
         resolveSnowAnimationPolicy(
             tier = performanceProfile.tier,
@@ -122,7 +138,8 @@ fun SnowParticleOverlay(
             animationsEnabled = animationsEnabled,
             reducedMotion = reducedMotion,
             systemAnimatorDisabled = systemConstraints.systemAnimatorDisabled,
-            isPowerSaveMode = systemConstraints.isPowerSaveMode
+            isPowerSaveMode = systemConstraints.isPowerSaveMode,
+            fullPerformanceMode = performanceProfile.fullPerformanceMode
         )
     }
 
@@ -159,10 +176,13 @@ fun SnowParticleOverlay(
 
     // Use elapsed-time updates rather than relying on a display-frame callback. This keeps the
     // animation clock reliable across refresh-rate changes and low-power frame throttling.
-    LaunchedEffect(shouldAnimate, targetFps) {
+    LaunchedEffect(shouldAnimate, targetFps, performanceProfile.fullPerformanceMode) {
         if (!shouldAnimate) return@LaunchedEffect
 
-        val frameIntervalMs = (1000L / targetFps).coerceAtLeast(33L)
+        val frameIntervalMs = resolveSnowFrameIntervalMs(
+            targetFps = targetFps,
+            fullPerformanceMode = performanceProfile.fullPerformanceMode
+        )
         val maxElapsedNs = frameIntervalMs * 3L * 1_000_000L
         var lastFrameNs = SystemClock.elapsedRealtimeNanos()
 

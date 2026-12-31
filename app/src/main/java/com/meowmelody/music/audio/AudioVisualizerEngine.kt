@@ -109,6 +109,7 @@ class AudioVisualizerEngine {
     private val crossfadeDeckActive = AtomicBoolean(false)
     private val activeBandCount = AtomicInteger(VisualizerFrame.DEFAULT_BAND_COUNT)
     private val targetFps = AtomicInteger(36)
+    private val maxTargetFps = AtomicInteger(45)
     @Volatile
     private var sensitivity = 1.0f
     @Volatile
@@ -120,6 +121,12 @@ class AudioVisualizerEngine {
     val crossfadeBufferSink: TeeAudioProcessor.AudioBufferSink = createSink(DeckId.CROSSFADE, crossfadeRing)
 
     private fun hasActiveConsumer(): Boolean = consumerMask.get() != 0
+
+    private fun hasOnlyPassiveVisualConsumers(mask: Int): Boolean {
+        val passiveVisualMask =
+            VisualizerConsumer.GLOBAL_BACKGROUND.mask or VisualizerConsumer.SNOW_PARTICLES.mask
+        return mask != 0 && (mask and passiveVisualMask) == mask
+    }
 
     fun isAnyConsumerActive(): Boolean = hasActiveConsumer()
 
@@ -145,12 +152,19 @@ class AudioVisualizerEngine {
         barCount: Int,
         sensitivity: Float,
         targetFps: Int,
-        lowPower: Boolean
+        lowPower: Boolean,
+        fullPerformanceMode: Boolean = false
     ) {
         this.isEnabled.set(enabled)
         this.activeBandCount.set(barCount.coerceIn(8, MAX_BANDS))
         this.sensitivity = sensitivity.coerceIn(0.3f, 2.8f)
-        val cappedFps = if (lowPower) targetFps.coerceAtMost(24) else targetFps.coerceIn(18, 45)
+        val frameLimit = if (fullPerformanceMode) 60 else 45
+        maxTargetFps.set(frameLimit)
+        val cappedFps = when {
+            fullPerformanceMode -> targetFps.coerceIn(18, frameLimit)
+            lowPower -> targetFps.coerceAtMost(24)
+            else -> targetFps.coerceIn(18, frameLimit)
+        }
         this.targetFps.set(cappedFps)
         if (!enabled && !hasActiveConsumer()) {
             setStatus(VisualizerStatus.IDLE)
@@ -227,8 +241,7 @@ class AudioVisualizerEngine {
     private fun ensureWorkerState() {
         val anyConsumer = hasActiveConsumer()
         val activeConsumers = consumerMask.get()
-        val passiveVisualMask = VisualizerConsumer.GLOBAL_BACKGROUND.mask or VisualizerConsumer.SNOW_PARTICLES.mask
-        val onlyPassiveVisuals = activeConsumers != 0 && (activeConsumers and passiveVisualMask) == activeConsumers
+        val onlyPassiveVisuals = hasOnlyPassiveVisualConsumers(activeConsumers)
         val shouldProcessLive = anyConsumer && isPlaying.get() && (isEnabled.get() || onlyPassiveVisuals)
         if (shouldProcessLive) {
             if (workerJob?.isActive != true) {
@@ -315,10 +328,12 @@ class AudioVisualizerEngine {
                 val curMask = consumerMask.get()
                 if (curMask == 0) break
 
-                val onlyBackground = curMask == VisualizerConsumer.GLOBAL_BACKGROUND.mask
-                val baseFps = targetFps.get().coerceIn(18, 45)
-                val effectiveFps = if (onlyBackground) minOf(baseFps, 26) else baseFps
-                val intervalMs = (1000L / effectiveFps).coerceAtLeast(22L)
+                val onlyPassiveVisuals = hasOnlyPassiveVisualConsumers(curMask)
+                val frameLimit = maxTargetFps.get().coerceIn(18, 60)
+                val baseFps = targetFps.get().coerceIn(18, frameLimit)
+                val effectiveFps = if (onlyPassiveVisuals && frameLimit <= 45) minOf(baseFps, 26) else baseFps
+                val minimumFrameIntervalMs = if (frameLimit > 45) 16L else 22L
+                val intervalMs = (1000L / effectiveFps).coerceAtLeast(minimumFrameIntervalMs)
 
                 val bands = activeBandCount.get().coerceIn(8, MAX_BANDS)
                 if (bands != lastBandCount) {
@@ -334,14 +349,14 @@ class AudioVisualizerEngine {
                 val outPeaks = peakSlots[slot]
                 val outWave = waveSlots[slot]
 
-                val wantLive = isPlaying.get() && (isEnabled.get() || onlyBackground)
+                val wantLive = isPlaying.get() && (isEnabled.get() || onlyPassiveVisuals)
                 if (!wantLive) {
                     val anyRemaining = processor.decay(bands, outMags, outPeaks, outWave)
                     for (i in bands until MAX_BANDS) {
                         outMags[i] = 0f
                         outPeaks[i] = 0f
                     }
-                    val st = if (!isEnabled.get() && !onlyBackground) VisualizerStatus.IDLE else VisualizerStatus.PAUSED
+                    val st = if (!isEnabled.get() && !onlyPassiveVisuals) VisualizerStatus.IDLE else VisualizerStatus.PAUSED
                     setStatus(st)
                     val rmsVal = if (anyRemaining) (energyEnvelope * 0.6f) else 0f
                     _frame.value = VisualizerFrame(
