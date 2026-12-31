@@ -52,26 +52,36 @@ internal fun resolveSnowAnimationPolicy(
     animationsEnabled: Boolean,
     reducedMotion: Boolean,
     systemAnimatorDisabled: Boolean,
-    isPowerSaveMode: Boolean
+    isPowerSaveMode: Boolean,
+    fullPerformanceMode: Boolean = false
 ): SnowAnimationPolicy {
-    val baseCount = when (tier) {
-        DeviceTier.LOW_END -> 26
-        DeviceTier.MID_RANGE -> 42
-        DeviceTier.HIGH_END -> 56
+    val baseCount = when {
+        fullPerformanceMode -> when (tier) {
+            DeviceTier.LOW_END -> 72
+            DeviceTier.MID_RANGE -> 92
+            DeviceTier.HIGH_END -> 112
+        }
+        else -> when (tier) {
+            DeviceTier.LOW_END -> 26
+            DeviceTier.MID_RANGE -> 42
+            DeviceTier.HIGH_END -> 56
+        }
     }
-    val tierFpsLimit = when (tier) {
-        DeviceTier.LOW_END -> 22
-        DeviceTier.MID_RANGE -> 28
-        DeviceTier.HIGH_END -> 30
+    val tierFpsLimit = when {
+        fullPerformanceMode -> 60
+        tier == DeviceTier.LOW_END -> 22
+        tier == DeviceTier.MID_RANGE -> 28
+        else -> 30
     }
 
-    val normalFps = minOf(tierFpsLimit, requestedFps.coerceIn(18, 45)).coerceAtLeast(18)
+    val normalFps = minOf(tierFpsLimit, requestedFps.coerceIn(18, 60)).coerceAtLeast(18)
     val fps = when {
-        isPowerSaveMode -> minOf(normalFps, 15)
         systemAnimatorDisabled -> minOf(normalFps, 18)
+        isPowerSaveMode && !fullPerformanceMode -> minOf(normalFps, 15)
         else -> normalFps
     }
     val particleCount = when {
+        fullPerformanceMode -> baseCount
         isPowerSaveMode -> (baseCount / 2).coerceAtLeast(12)
         systemAnimatorDisabled -> (baseCount * 3 / 4).coerceAtLeast(12)
         else -> baseCount
@@ -112,7 +122,8 @@ fun SnowParticleOverlay(
         animationsEnabled,
         reducedMotion,
         systemConstraints.systemAnimatorDisabled,
-        systemConstraints.isPowerSaveMode
+        systemConstraints.isPowerSaveMode,
+        performanceProfile.fullPerformanceMode
     ) {
         resolveSnowAnimationPolicy(
             tier = performanceProfile.tier,
@@ -122,7 +133,8 @@ fun SnowParticleOverlay(
             animationsEnabled = animationsEnabled,
             reducedMotion = reducedMotion,
             systemAnimatorDisabled = systemConstraints.systemAnimatorDisabled,
-            isPowerSaveMode = systemConstraints.isPowerSaveMode
+            isPowerSaveMode = systemConstraints.isPowerSaveMode,
+            fullPerformanceMode = performanceProfile.fullPerformanceMode
         )
     }
 
