@@ -57,9 +57,9 @@ class MediaStoreScanner(
     suspend fun syncIfNeeded(): Result<Int> = scanLibrary(forceFullRescan = false)
 
     suspend fun scanLibrary(forceFullRescan: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
-        if (!scanMutex.tryLock()) {
-            return@withContext Result.success(0)
-        }
+        // Do not silently drop a requested full rescan when another incremental scan is active.
+        // In particular, folder-filter changes do not alter MediaStore generations.
+        scanMutex.lock()
         try {
             val excludedPrefixes = database.extrasDao().getExcludedFolders()
                 .map { it.trimEnd('/').lowercase() }
