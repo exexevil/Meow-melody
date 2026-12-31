@@ -585,7 +585,9 @@ private fun MeowMelodyRootApp(
                 onExcludeFolder = { path ->
                     scope.launch(Dispatchers.IO) {
                         container.database.extrasDao().excludeFolder(ExcludedFolderEntity(path))
-                        container.scanner.syncIfNeeded()
+                        // Folder filters are app-owned preferences, not MediaStore changes.
+                        // A generation-only sync can therefore skip reconciliation completely.
+                        container.scanner.scanLibrary(forceFullRescan = true)
                     }
                 }
             )
@@ -745,7 +747,8 @@ private fun MeowMelodyRootApp(
                 onRemoveExcludedFolder = { path ->
                     scope.launch(Dispatchers.IO) {
                         container.database.extrasDao().removeExcludedFolder(path)
-                        container.scanner.syncIfNeeded()
+                        // Re-index unchanged MediaStore rows so previously excluded tracks return.
+                        container.scanner.scanLibrary(forceFullRescan = true)
                     }
                 },
                 onExportBackup = { exportBackupLauncher.launch("meow-melody-backup.json") },
