@@ -200,5 +200,13 @@ class AudioEffectsManager(context: Context) {
         runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
         releaseEffects()
         activeSessionId = 0
+        _hardwareState.value = _hardwareState.value.copy(
+            attachedSessionId = 0,
+            equalizerSupported = false,
+            bassBoostSupported = false,
+            virtualizerSupported = false,
+            loudnessSupported = false,
+            reverbSupported = false
+        )
     }
 }
