@@ -73,6 +73,7 @@ import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.EmptyStateView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 private enum class MeowAiTab(val label: String) {
     DJ("AI DJ"),
@@ -153,6 +154,8 @@ fun MeowAiScreen(
         }
 
         LazyRow(
+
+            flingBehavior = currentMeowFlingBehavior(),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -178,6 +181,7 @@ fun MeowAiScreen(
         when (activeTab) {
             MeowAiTab.DJ -> {
                 LazyColumn(
+                    flingBehavior = currentMeowFlingBehavior(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -298,11 +302,13 @@ fun MeowAiScreen(
             MeowAiTab.MOODS -> {
                 val activeMix = moodMixes.firstOrNull { it.mood == selectedMood }
                 LazyColumn(
+                    flingBehavior = currentMeowFlingBehavior(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(MoodCategory.entries) { mood ->
                                 val count = moodMixes.firstOrNull { it.mood == mood }?.items?.size ?: 0
                                 FilterChip(
@@ -394,6 +400,7 @@ fun MeowAiScreen(
                 val report = assistantReport
                 val dupGroups = verifiedDuplicates ?: report?.duplicateGroups.orEmpty()
                 LazyColumn(
+                    flingBehavior = currentMeowFlingBehavior(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -569,6 +576,7 @@ fun MeowAiScreen(
 
             MeowAiTab.DEVICE -> {
                 LazyColumn(
+                    flingBehavior = currentMeowFlingBehavior(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {

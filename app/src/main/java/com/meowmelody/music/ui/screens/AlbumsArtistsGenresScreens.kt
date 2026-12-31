@@ -56,6 +56,7 @@ import com.meowmelody.music.ui.components.AlbumCard
 import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.EmptyStateView
 import com.meowmelody.music.ui.components.SongRow
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 @Composable
 fun AlbumsScreen(
@@ -128,6 +129,7 @@ fun AlbumsScreen(
             EmptyStateView("No albums found", "Scan your local library to browse albums.")
         } else if (layout.albumListMode) {
             LazyColumn(
+                flingBehavior = currentMeowFlingBehavior(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -153,6 +155,7 @@ fun AlbumsScreen(
             }
         } else {
             LazyVerticalGrid(
+                flingBehavior = currentMeowFlingBehavior(),
                 columns = GridCells.Fixed(layout.albumGridColumns.coerceIn(2, 4)),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -213,6 +216,7 @@ fun ArtistsScreen(
             EmptyStateView("No artists found", "Scan your device audio files to organize artists.")
         } else {
             LazyColumn(
+                flingBehavior = currentMeowFlingBehavior(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -293,6 +297,7 @@ fun GenresScreen(
             EmptyStateView("No genres indexed", "Genres appear automatically from your song metadata tags.")
         } else {
             LazyVerticalGrid(
+                flingBehavior = currentMeowFlingBehavior(),
                 columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -345,7 +350,9 @@ fun CollectionDetailView(
             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
-        LazyColumn(contentPadding = PaddingValues(bottom = 180.dp)) {
+        LazyColumn(
+
+            flingBehavior = currentMeowFlingBehavior(),contentPadding = PaddingValues(bottom = 180.dp)) {
             item {
                 Row(
                     modifier = Modifier

@@ -42,6 +42,7 @@ import com.meowmelody.music.domain.FolderNode
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.EmptyStateView
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 @Composable
 fun FoldersScreen(
@@ -97,6 +98,7 @@ fun FoldersScreen(
             EmptyStateView("No folders indexed", "Grant storage access to browse music folders directly.")
         } else {
             LazyColumn(
+                flingBehavior = currentMeowFlingBehavior(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

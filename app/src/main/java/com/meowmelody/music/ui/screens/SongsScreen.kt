@@ -57,6 +57,7 @@ import com.meowmelody.music.ui.components.EmptyStateView
 import com.meowmelody.music.ui.components.SongRow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 /**
  * Re-engineered native Songs library view.
@@ -257,6 +258,7 @@ fun SongsScreen(
                 )
             } else {
                 LazyColumn(
+                    flingBehavior = currentMeowFlingBehavior(),
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(

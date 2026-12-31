@@ -102,6 +102,7 @@ import com.meowmelody.music.ui.lighting.LightingMath
 import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
 import com.meowmelody.music.ui.theme.KawaiiPlayerTheme
 import kotlinx.coroutines.flow.StateFlow
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 @Composable
 fun NowPlayingScreen(
@@ -805,6 +806,7 @@ internal fun LyricsPanel(
             }
         } else {
             LazyColumn(
+                flingBehavior = currentMeowFlingBehavior(),
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

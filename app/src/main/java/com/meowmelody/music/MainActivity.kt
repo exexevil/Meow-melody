@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
 import com.meowmelody.music.core.AppContainer
+import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.MeowMelodyTheme
 import com.meowmelody.music.data.BookmarkEntity
 import com.meowmelody.music.data.ExcludedFolderEntity
@@ -94,6 +96,8 @@ import com.meowmelody.music.ui.components.FloatingMusicButton
 import com.meowmelody.music.ui.components.GlobalReactiveBackground
 import com.meowmelody.music.ui.components.MetadataEditDialog
 import com.meowmelody.music.ui.lighting.ArtworkPaletteCache
+import com.meowmelody.music.ui.scroll.LocalMeowFlingBehavior
+import com.meowmelody.music.ui.scroll.rememberMeowFlingBehavior
 import com.meowmelody.music.ui.screens.AlbumsScreen
 import com.meowmelody.music.ui.screens.ArtistsScreen
 import com.meowmelody.music.ui.screens.EqualizerScreen
@@ -161,14 +165,21 @@ class MainActivity : ComponentActivity() {
                 initialValue = initialCustomization
             )
             val libraryViewModel: LibraryViewModel = viewModel(factory = LibraryViewModel.factory(container))
+            val performanceProfile = remember(customization.performanceMode) {
+                container.resolvePerformanceProfile(customization.performanceMode)
+            }
+            val flingBehavior = rememberMeowFlingBehavior(performanceProfile.tier)
 
             MeowMelodyTheme(customization = customization) {
-                MeowMelodyRootApp(
-                    container = container,
-                    libraryViewModel = libraryViewModel,
-                    customization = customization,
-                    initialExternalAudioUri = pendingExternalAudioUri
-                )
+                CompositionLocalProvider(LocalMeowFlingBehavior provides flingBehavior) {
+                    MeowMelodyRootApp(
+                        container = container,
+                        libraryViewModel = libraryViewModel,
+                        customization = customization,
+                        performanceProfile = performanceProfile,
+                        initialExternalAudioUri = pendingExternalAudioUri
+                    )
+                }
             }
         }
     }
@@ -189,6 +200,7 @@ private fun MeowMelodyRootApp(
     container: AppContainer,
     libraryViewModel: LibraryViewModel,
     customization: FullCustomizationState,
+    performanceProfile: PerformanceProfile,
     initialExternalAudioUri: Uri?
 ) {
     val context = LocalContext.current
@@ -196,9 +208,6 @@ private fun MeowMelodyRootApp(
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
 
-    val performanceProfile = remember(customization.performanceMode) {
-        container.resolvePerformanceProfile(customization.performanceMode)
-    }
 
     val audioPermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

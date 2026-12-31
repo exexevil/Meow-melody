@@ -79,6 +79,7 @@ import com.meowmelody.music.domain.VisualizerStyle
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 /**
  * Fast, subcomposition-free artwork loader backed by Coil's global low-RAM-aware ImageLoader.
@@ -597,7 +598,8 @@ fun AddToPlaylistDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.height(180.dp)) {
+                    LazyColumn(
+                        flingBehavior = currentMeowFlingBehavior(),modifier = Modifier.height(180.dp)) {
                         items(playlists, key = { it.id }, contentType = { "playlist_picker" }) { pl ->
                             Row(
                                 modifier = Modifier
@@ -646,6 +648,7 @@ fun MetadataEditDialog(
         title = { Text("Edit Metadata & Notes") },
         text = {
             LazyColumn(
+                flingBehavior = currentMeowFlingBehavior(),
                 modifier = Modifier.height(340.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

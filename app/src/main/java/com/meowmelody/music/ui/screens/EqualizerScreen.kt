@@ -34,6 +34,7 @@ import com.meowmelody.music.audio.AudioEffectsHardwareState
 import com.meowmelody.music.customization.LocalMeowAccent
 import com.meowmelody.music.domain.EqualizerProfile
 import com.meowmelody.music.domain.PlaybackPrefs
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 @Composable
 fun EqualizerScreen(
@@ -72,13 +73,16 @@ fun EqualizerScreen(
         }
 
         LazyColumn(
+
+            flingBehavior = currentMeowFlingBehavior(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 Text("Presets", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(profiles, key = { it.id }) { preset ->
                         FilterChip(
                             selected = preset.id == activeProfile.id,

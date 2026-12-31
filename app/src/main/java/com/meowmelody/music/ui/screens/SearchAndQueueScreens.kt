@@ -68,6 +68,7 @@ import com.meowmelody.music.domain.Track
 import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.EmptyStateView
 import com.meowmelody.music.ui.components.SongRow
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 @Composable
 fun SearchScreen(
@@ -152,6 +153,7 @@ fun SearchScreen(
 
         if (smartChips.isNotEmpty() && query.isNotBlank()) {
             LazyRow(
+                flingBehavior = currentMeowFlingBehavior(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -167,6 +169,7 @@ fun SearchScreen(
 
         if (query.isBlank()) {
             LazyRow(
+                flingBehavior = currentMeowFlingBehavior(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -187,6 +190,7 @@ fun SearchScreen(
                     TextButton(onClick = onClearHistory) { Text("Clear") }
                 }
                 LazyRow(
+                    flingBehavior = currentMeowFlingBehavior(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -200,7 +204,8 @@ fun SearchScreen(
         } else if (results.isEmpty) {
             EmptyStateView("No results for \"$query\"", "Try a shorter keyword, different spelling, or simpler filter.")
         } else {
-            LazyColumn(contentPadding = PaddingValues(bottom = 180.dp)) {
+            LazyColumn(
+                flingBehavior = currentMeowFlingBehavior(),contentPadding = PaddingValues(bottom = 180.dp)) {
                 if (results.songs.isNotEmpty()) {
                     item {
                         Text("Songs (${results.songs.size})", style = MaterialTheme.typography.titleMedium, color = accent, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
@@ -303,6 +308,7 @@ fun QueueScreen(
 
         if (savedQueues.isNotEmpty()) {
             LazyRow(
+                flingBehavior = currentMeowFlingBehavior(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -331,6 +337,7 @@ fun QueueScreen(
             EmptyStateView("Queue is empty", "Play any song, album, folder, or playlist to build your active queue.")
         } else {
             LazyColumn(
+                flingBehavior = currentMeowFlingBehavior(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {

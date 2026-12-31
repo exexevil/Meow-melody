@@ -61,6 +61,7 @@ import com.meowmelody.music.domain.SmartPlaylistRule
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.ui.components.EmptyStateView
 import com.meowmelody.music.ui.components.SongRow
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 @Composable
 fun PlaylistsScreen(
@@ -117,13 +118,16 @@ fun PlaylistsScreen(
         }
 
         LazyColumn(
+
+            flingBehavior = currentMeowFlingBehavior(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Text("Smart Playlists", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyRow(
+                    flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(SmartPlaylistRule.entries) { rule ->
                         val label = rule.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
                         val itemsList = LibraryLogic.computeSmartPlaylist(rule, tracks)
@@ -257,7 +261,8 @@ fun FavoritesScreen(
         if (favs.isEmpty()) {
             EmptyStateView("No favorites yet", "Tap the heart on any song to save it here.")
         } else {
-            LazyColumn(contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 180.dp)) {
+            LazyColumn(
+                flingBehavior = currentMeowFlingBehavior(),contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 180.dp)) {
                 itemsIndexed(favs, key = { _, track -> track.id }, contentType = { _, _ -> "song_row" }) { idx, track ->
                     SongRow(
                         track = track,
@@ -303,6 +308,7 @@ fun MoreDirectoryScreen(
             TextButton(onClick = onOpenNavEditor) { Text("Edit Bar") }
         }
         LazyVerticalGrid(
+            flingBehavior = currentMeowFlingBehavior(),
             columns = GridCells.Fixed(3),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

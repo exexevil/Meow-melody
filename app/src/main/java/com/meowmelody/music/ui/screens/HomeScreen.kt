@@ -63,6 +63,7 @@ import com.meowmelody.music.domain.Track
 import com.meowmelody.music.ui.components.AlbumCard
 import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.EmptyStateView
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 @Composable
 fun HomeScreen(
@@ -98,6 +99,8 @@ fun HomeScreen(
     )
 
     LazyColumn(
+
+        flingBehavior = currentMeowFlingBehavior(),
         modifier = Modifier
             .fillMaxSize()
             .background(androidx.compose.ui.graphics.Color.Transparent),
@@ -210,6 +213,7 @@ fun HomeScreen(
             when (section.id) {
                 HomeSectionId.QUICK_SHORTCUTS -> item(key = "sec_quick") {
                     LazyRow(
+                        flingBehavior = currentMeowFlingBehavior(),
                         contentPadding = PaddingValues(horizontal = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -316,6 +320,7 @@ fun HomeScreen(
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
                             )
                             LazyRow(
+                                flingBehavior = currentMeowFlingBehavior(),
                                 contentPadding = PaddingValues(horizontal = 18.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -340,6 +345,7 @@ fun HomeScreen(
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
                             )
                             LazyRow(
+                                flingBehavior = currentMeowFlingBehavior(),
                                 contentPadding = PaddingValues(horizontal = 18.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -380,6 +386,7 @@ fun HomeScreen(
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
                             )
                             LazyRow(
+                                flingBehavior = currentMeowFlingBehavior(),
                                 contentPadding = PaddingValues(horizontal = 18.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -446,6 +453,7 @@ private fun TrackShelfSection(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
         )
         LazyRow(
+            flingBehavior = currentMeowFlingBehavior(),
             contentPadding = PaddingValues(horizontal = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {

@@ -70,6 +70,7 @@ import com.meowmelody.music.domain.PlayerThemeStyle
 import com.meowmelody.music.domain.SeekBarStyle
 import com.meowmelody.music.domain.ThemeMode
 import com.meowmelody.music.domain.VisualizerStyle
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 private val accentSwatches = listOf(
     "#E8A47C", "#7AA2F7", "#5CE1C6", "#BB9AF7",
@@ -165,6 +166,7 @@ fun SettingsScreen(
 
         // Category filter chips
         LazyRow(
+            flingBehavior = currentMeowFlingBehavior(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -195,6 +197,8 @@ fun SettingsScreen(
         }
 
         LazyColumn(
+
+            flingBehavior = currentMeowFlingBehavior(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 148.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -202,7 +206,8 @@ fun SettingsScreen(
             if (shouldShow(SettingsCategory.APPEARANCE, "dynamic color swatch visual presets")) {
                 item(key = "cat_appearance") {
                     SettingsCard("1. Appearance & Themes") {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(ThemeMode.entries) { mode ->
                                 FilterChip(
                                     selected = customization.themeMode == mode,
@@ -217,7 +222,8 @@ fun SettingsScreen(
                             }
                         }
                         Text("Accent Color", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(accentSwatches) { hex ->
                                 val swatch = parseHexColor(hex, accent)
                                 val selected = customization.palette.accentHex.equals(hex, ignoreCase = true)
@@ -268,7 +274,8 @@ fun SettingsScreen(
                             Text("Visual Presets", style = MaterialTheme.typography.titleMedium)
                             TextButton(onClick = { showSavePresetDialog = true }) { Text("Save Current") }
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(allPresets, key = { it.id }) { preset ->
                                 FilterChip(
                                     selected = customization.activePresetName == preset.name,
@@ -278,7 +285,8 @@ fun SettingsScreen(
                             }
                         }
                         if (customPresets.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(
+                                flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(customPresets, key = { "del_${it.id}" }) { preset ->
                                     TextButton(onClick = { onDeleteCustomPreset(preset.id) }) {
                                         Text("Remove ${preset.name}", style = MaterialTheme.typography.labelSmall)
@@ -299,7 +307,8 @@ fun SettingsScreen(
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(enabled = v)) }
                         }
                         Text("Lighting Mode", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(AnimatedLightingMode.entries) { lMode ->
                                 FilterChip(
                                     selected = bg.lightingMode == lMode,
@@ -311,7 +320,8 @@ fun SettingsScreen(
                             }
                         }
                         Text("Visual Style", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(GlobalBackgroundStyle.entries) { style ->
                                 FilterChip(
                                     selected = bg.style == style,
@@ -323,7 +333,8 @@ fun SettingsScreen(
                             }
                         }
                         Text("Color Source", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(BackgroundColorSource.entries) { source ->
                                 FilterChip(
                                     selected = bg.colorSource == source,
@@ -376,7 +387,8 @@ fun SettingsScreen(
                     val vis = customization.playerSettings.visualizer
                     SettingsCard("3. Player & Visualizer") {
                         Text("Now Playing Player Theme (Isolated to Player Only)", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(PlayerThemeStyle.entries) { themeStyle ->
                                 FilterChip(
                                     selected = customization.playerSettings.themeStyle == themeStyle,
@@ -402,7 +414,8 @@ fun SettingsScreen(
                             )
                         }
                         Text("Standard Now Playing Layout (10 Designs)", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(PlayerLayoutStyle.entries) { style ->
                                 FilterChip(
                                     selected = customization.playerSettings.layoutStyle == style,
@@ -414,7 +427,8 @@ fun SettingsScreen(
                             }
                         }
                         Text("Seek Bar Style", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(SeekBarStyle.entries) { style ->
                                 FilterChip(
                                     selected = customization.playerSettings.seekBarStyle == style,
@@ -437,7 +451,8 @@ fun SettingsScreen(
                             }
                         }
                         Text("Visualizer Style", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(VisualizerStyle.entries) { style ->
                                 FilterChip(
                                     selected = vis.style == style,
@@ -504,7 +519,8 @@ fun SettingsScreen(
                             onUpdateCustomization { it.copy(floatingButton = it.floatingButton.copy(enabled = v)) }
                         }
                         Text("Button Shape", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(FloatingButtonShape.entries) { shape ->
                                 FilterChip(
                                     selected = fb.shape == shape,
@@ -767,7 +783,8 @@ fun SettingsScreen(
                 item(key = "cat_accessibility") {
                     SettingsCard("9. Accessibility & Performance") {
                         Text("Performance Mode ($performanceLabel)", style = MaterialTheme.typography.labelMedium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(PerformanceMode.entries) { mode ->
                                 FilterChip(
                                     selected = customization.performanceMode == mode,

@@ -66,6 +66,7 @@ import com.meowmelody.music.domain.NavPlacement
 import com.meowmelody.music.domain.NavigationLogic
 import com.meowmelody.music.domain.PillIndicatorStyle
 import com.meowmelody.music.domain.PillStyle
+import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
 @Composable
 fun NavigationEditorScreen(
@@ -134,6 +135,8 @@ fun NavigationEditorScreen(
         }
 
         LazyColumn(
+
+            flingBehavior = currentMeowFlingBehavior(),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -141,7 +144,8 @@ fun NavigationEditorScreen(
             item {
                 Text("Pill Style Presets", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(PillStyle.entries) { style ->
                         FilterChip(
                             selected = config.pillStyle == style,
@@ -155,7 +159,8 @@ fun NavigationEditorScreen(
             item {
                 Text("Navigation Placement", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(NavPlacement.entries) { placement ->
                         FilterChip(
                             selected = config.placement == placement,
@@ -169,7 +174,8 @@ fun NavigationEditorScreen(
             item {
                 Text("Indicator Movement", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(PillIndicatorStyle.entries) { style ->
                         FilterChip(
                             selected = config.indicatorStyle == style,
@@ -179,7 +185,8 @@ fun NavigationEditorScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(NavAnimationCurve.entries) { curve ->
                         FilterChip(
                             selected = config.animationCurve == curve,
@@ -370,6 +377,7 @@ fun NavigationEditorScreen(
             title = { Text("Choose icon for ${target.displayLabel}") },
             text = {
                 LazyVerticalGrid(
+                    flingBehavior = currentMeowFlingBehavior(),
                     columns = GridCells.Fixed(4),
                     modifier = Modifier.height(240.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
