@@ -253,10 +253,11 @@ private fun MeowMelodyRootApp(
 
     // Keep the shared PCM engine's frame budget in sync even when the Now Playing sheet is closed.
     val visualizerSettings = customization.playerSettings.visualizer
-    val effectiveVisualizerFps = minOf(
-        visualizerSettings.targetFps,
-        performanceProfile.visualizerTargetFps
-    )
+    val effectiveVisualizerFps = if (performanceProfile.fullPerformanceMode) {
+        60
+    } else {
+        minOf(visualizerSettings.targetFps, performanceProfile.visualizerTargetFps)
+    }
     LaunchedEffect(
         visualizerSettings.enabled,
         visualizerSettings.barCount,
