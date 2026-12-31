@@ -1186,6 +1186,9 @@ private fun MeowMelodyRootApp(
                 performanceProfile = performanceProfile,
                 visible = !showNowPlaying,
                 playbackIsPlaying = playbackMeta.isPlaying,
+                onAudioDemandChanged = { active ->
+                    container.playbackController.setSnowParticleConsumerActive(active)
+                },
                 animationsEnabled = customization.animationSettings.enabled,
                 reducedMotion = customization.animationSettings.reducedMotion,
                 modifier = Modifier.fillMaxSize()

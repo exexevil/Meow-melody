@@ -44,6 +44,7 @@ fun SnowParticleOverlay(
     performanceProfile: PerformanceProfile,
     visible: Boolean,
     playbackIsPlaying: Boolean,
+    onAudioDemandChanged: (Boolean) -> Unit,
     animationsEnabled: Boolean,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
@@ -96,10 +97,10 @@ fun SnowParticleOverlay(
 
     val wantsAudioFeatures = shouldAnimate && playbackIsPlaying
 
-    DisposableEffect(visualizerEngine, wantsAudioFeatures) {
-        visualizerEngine.setConsumerActive(VisualizerConsumer.SNOW_PARTICLES, wantsAudioFeatures)
+    DisposableEffect(onAudioDemandChanged, wantsAudioFeatures) {
+        onAudioDemandChanged(wantsAudioFeatures)
         onDispose {
-            visualizerEngine.setConsumerActive(VisualizerConsumer.SNOW_PARTICLES, false)
+            onAudioDemandChanged(false)
         }
     }
 
