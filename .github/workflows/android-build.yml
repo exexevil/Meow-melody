@@ -62,6 +62,25 @@ jobs:
             test -s "app/schemas/com.meowmelody.music.data.AppDatabase/${ver}.json"
           done
 
+      - name: Validate launcher artwork integrity
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("app/src/main/res/drawable-nodpi/ic_launcher_foreground_art.webp")
+          data = path.read_bytes()
+          if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+              raise SystemExit(f"Invalid WebP launcher artwork: {path}")
+          declared_size = int.from_bytes(data[4:8], "little") + 8
+          if declared_size != len(data):
+              raise SystemExit(
+                  f"Truncated WebP launcher artwork: header expects {declared_size} bytes, "
+                  f"found {len(data)}"
+              )
+          print(f"Launcher artwork OK: {len(data)} bytes")
+          PY
+
       - name: Compile Kotlin and run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
