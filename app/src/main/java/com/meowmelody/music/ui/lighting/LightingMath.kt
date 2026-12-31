@@ -19,8 +19,8 @@ data class LightingFrameSpec(
 /**
  * Pure, unit-testable lighting math governing Meow Melody's cohesive animated lighting system:
  * - Supports Off, Subtle, and Enhanced modes with bounded alpha guardrails so text never loses contrast.
- * - Adapts FPS strictly <= 45 FPS across hardware tiers (and <= 22 FPS on low-end / realme C31).
- * - Transitions peacefully to calm static lighting when Battery Saver or Reduced Motion is active.
+ * - Adapts FPS by hardware tier by default; opt-in Full Performance supports up to 60 FPS.
+ * - Adapts to Battery Saver by default; explicit Reduced Motion always remains respected.
  * - Settles softly when paused rather than running intense motion loops.
  */
 object LightingMath {
