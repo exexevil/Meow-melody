@@ -1,6 +1,7 @@
 package com.meowmelody.music.audio
 
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import com.meowmelody.music.domain.VisualizerFrame
 import com.meowmelody.music.domain.VisualizerStatus
@@ -59,6 +60,7 @@ enum class VisualizerConsumer(val mask: Int) {
  * - Smooth crossfade energy awareness across main and crossfade decks.
  * - Honest [VisualizerStatus] reporting with zero playback interruption on error.
  */
+@OptIn(UnstableApi::class)
 class AudioVisualizerEngine {
 
     enum class DeckId {
