@@ -107,6 +107,12 @@ composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
+baselineProfile {
+    // Keep generated rules in src/<variant>/generated/baselineProfiles so
+    // release APKs built from this repository package the captured profile.
+    saveInSrc = true
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
