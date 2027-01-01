@@ -22,10 +22,27 @@ data class BassAnalysisProfile(
     val analysedAtMs: Long,
     val analysisAvailable: Boolean = true
 ) {
+    /**
+     * Failed/unsupported decodes are retried after a cooldown. A wall-clock rollback
+     * also makes the marker eligible so a clock change cannot lock a track out forever.
+     */
+    fun isUnavailableRetryDue(nowMs: Long): Boolean {
+        if (analysisAvailable) return false
+        val ageMs = nowMs - analysedAtMs
+        return ageMs < 0L || ageMs >= UNAVAILABLE_RETRY_INTERVAL_MS
+    }
+
     companion object {
         const val CURRENT_ALGORITHM_VERSION = 3
+        const val DEFAULT_RECOMMENDED_STRENGTH = 0.55f
+        const val UNAVAILABLE_RETRY_INTERVAL_MS = 6L * 60L * 60L * 1_000L
 
-        fun unavailable(trackId: Long, modifiedSec: Long, sizeBytes: Long = 0L) = BassAnalysisProfile(
+        fun unavailable(
+            trackId: Long,
+            modifiedSec: Long,
+            sizeBytes: Long = 0L,
+            analysedAtMs: Long = System.currentTimeMillis()
+        ) = BassAnalysisProfile(
             trackId = trackId,
             trackModifiedSec = modifiedSec,
             trackSizeBytes = sizeBytes,
@@ -35,9 +52,9 @@ data class BassAnalysisProfile(
             subBassRatio = 0f,
             bassCrestFactor = 0f,
             clippingRatio = 0f,
-            recommendedStrength = 0.10f,
+            recommendedStrength = DEFAULT_RECOMMENDED_STRENGTH,
             sampledDurationMs = 0L,
-            analysedAtMs = System.currentTimeMillis(),
+            analysedAtMs = analysedAtMs,
             analysisAvailable = false
         )
     }
