@@ -297,9 +297,9 @@ private fun MeowMelodyRootApp(
         eqProfiles.firstOrNull { it.id == activeEqId } ?: eqProfiles.firstOrNull() ?: EqualizerProfile()
     }
 
-    // Keep PlaybackController catalog synced whenever visible tracks change
-    LaunchedEffect(library.allTracks) {
-        container.playbackController.updateTrackCatalog(library.allTracks)
+    // The ViewModel mutates its stable catalog map only when rows change.
+    LaunchedEffect(library.catalogRevision) {
+        container.playbackController.updateTrackCatalog(library.trackMap)
     }
 
     // Keep exactly one tonal-processing path active: app EQ or hidden default enhancement.
@@ -593,6 +593,8 @@ private fun MeowMelodyRootApp(
             )
             NavDestinationId.SONGS -> SongsScreen(
                 tracks = library.visibleTracks,
+                pagedTracks = libraryViewModel.pagedSongs,
+                trackMap = library.trackMap,
                 currentTrackId = playbackMeta.currentTrack?.id,
                 sortOrder = songSort,
                 isLibraryLoaded = library.isLoaded,
