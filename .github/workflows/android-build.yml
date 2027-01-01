@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: meow-melody-android-${{ github.ref }}
@@ -112,6 +112,40 @@ jobs:
 
       - name: Generate release Baseline Profile on API 33 managed emulator
         run: ./gradlew :app:generateReleaseBaselineProfile --no-daemon --stacktrace
+
+      - name: Commit generated Baseline Profile to trusted PR branch
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('app/src/release/generated/baselineProfiles/baseline-prof.txt') != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = 'app/src/release/generated/baselineProfiles/baseline-prof.txt';
+            const content = fs.readFileSync(path, 'utf8');
+            const branch = context.payload.pull_request.head.ref;
+            const { owner, repo } = context.repo;
+            let sha;
+            try {
+              const existing = await github.rest.repos.getContent({ owner, repo, path, ref: branch });
+              if (!Array.isArray(existing.data)) {
+                const previous = Buffer.from(existing.data.content, 'base64').toString('utf8');
+                if (previous === content) {
+                  core.info('Generated Baseline Profile is unchanged.');
+                  return;
+                }
+                sha = existing.data.sha;
+              }
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            await github.rest.repos.createOrUpdateFileContents({
+              owner,
+              repo,
+              path,
+              branch,
+              message: 'perf: add generated Baseline Profile',
+              content: Buffer.from(content, 'utf8').toString('base64'),
+              ...(sha ? { sha } : {})
+            });
 
       - name: Run startup and frame Macrobenchmarks on API 33 managed emulator
         run: ./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest --no-daemon --stacktrace
