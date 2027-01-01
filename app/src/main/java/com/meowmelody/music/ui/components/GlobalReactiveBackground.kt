@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meowmelody.music.audio.AudioVisualizerEngine
+import com.meowmelody.music.audio.MusicVisualFeatures
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.LocalMeowAccent
 import com.meowmelody.music.domain.AnimatedLightingMode
@@ -408,5 +409,5 @@ fun GlobalReactiveBackground(
         }
                 }
             }
-    )
+    ) {}
 }

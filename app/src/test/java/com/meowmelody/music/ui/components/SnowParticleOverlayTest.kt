@@ -146,13 +146,13 @@ class SnowParticleOverlayTest {
             isForeground = true,
             animationsEnabled = true,
             reducedMotion = false,
-            systemAnimatorDisabled = false,
+            systemAnimatorDisabled = true,
             isPowerSaveMode = true,
             fullPerformanceMode = true
         )
 
         assertTrue(policy.shouldAnimate)
         assertEquals(60, policy.targetFps)
-        assertEquals(72, policy.particleCount)
+        assertEquals(112, policy.particleCount)
     }
 }

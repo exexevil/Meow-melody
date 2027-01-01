@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meowmelody.music.audio.AudioVisualizerEngine
+import com.meowmelody.music.audio.MusicVisualFeatures
 import com.meowmelody.music.core.DeviceTier
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
@@ -61,11 +62,7 @@ internal fun resolveSnowAnimationPolicy(
     fullPerformanceMode: Boolean = false
 ): SnowAnimationPolicy {
     val baseCount = when {
-        fullPerformanceMode -> when (tier) {
-            DeviceTier.LOW_END -> 72
-            DeviceTier.MID_RANGE -> 92
-            DeviceTier.HIGH_END -> 112
-        }
+        fullPerformanceMode -> 112
         else -> when (tier) {
             DeviceTier.LOW_END -> 26
             DeviceTier.MID_RANGE -> 42
@@ -82,7 +79,7 @@ internal fun resolveSnowAnimationPolicy(
     val normalFps = minOf(tierFpsLimit, requestedFps.coerceIn(18, 60)).coerceAtLeast(18)
     val fps = when {
         isPowerSaveMode && !fullPerformanceMode -> minOf(normalFps, 15)
-        systemAnimatorDisabled -> minOf(normalFps, 18)
+        systemAnimatorDisabled && !fullPerformanceMode -> minOf(normalFps, 18)
         else -> normalFps
     }
     val particleCount = when {
