@@ -107,8 +107,8 @@ jobs:
           print(f"Launcher artwork OK: {len(data)} bytes")
           PY
 
-      - name: Compile Kotlin and run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Compile app tests and performance tooling
+        run: ./gradlew :app:testDebugUnitTest :baselineprofile:assemble --no-daemon --stacktrace
 
       - name: Run Android Lint check
         run: ./gradlew :app:lintDebug --no-daemon --stacktrace
