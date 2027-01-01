@@ -44,4 +44,15 @@ object StartupLogic {
     fun shouldDeferPlaybackConnect(hasExternalAudioIntent: Boolean): Boolean {
         return !hasExternalAudioIntent
     }
+
+    /**
+     * The app-wide particle layer has no useful idle frame. Keep it out of cold-start composition
+     * and mount it only while audio is playing outside the full-screen player.
+     */
+    fun shouldMountAudioReactiveParticles(
+        isPlaying: Boolean,
+        isFullscreenPlayerVisible: Boolean
+    ): Boolean {
+        return isPlaying && !isFullscreenPlayerVisible
+    }
 }
