@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
 import com.meowmelody.music.core.AppContainer
 import com.meowmelody.music.data.TrackEntity
 import com.meowmelody.music.data.TrackUserMetaEntity
@@ -22,7 +26,9 @@ import com.meowmelody.music.domain.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -42,7 +48,8 @@ data class LibraryDerivedState(
     val mostPlayed: List<Track> = emptyList(),
     val trackMap: Map<Long, Track> = emptyMap(),
     val searchIndex: LibraryLogic.SearchIndex? = null,
-    val isLoaded: Boolean = false
+    val isLoaded: Boolean = false,
+    val catalogRevision: Long = 0L
 )
 
 /**
@@ -66,6 +73,10 @@ class LibraryViewModel(
     private class StructuralCache(
         var trackEntitiesRef: List<TrackEntity>? = null,
         var structuralMetaHash: Int = 0,
+        var trackEntitiesById: Map<Long, TrackEntity> = emptyMap(),
+        var metaById: Map<Long, TrackUserMetaEntity> = emptyMap(),
+        val trackMap: MutableMap<Long, Track> = HashMap(),
+        var catalogRevision: Long = 0L,
         var visibleTracks: List<Track> = emptyList(),
         var albums: List<Album> = emptyList(),
         var artists: List<Artist> = emptyList(),
@@ -117,17 +128,47 @@ class LibraryViewModel(
             }
         }
 
-        val allTracks = trackEntities.map { it.toDomain(metaMap[it.id]) }
-        val trackMap = HashMap<Long, Track>(allTracks.size * 2 + 1)
-        for (t in allTracks) trackMap[t.id] = t
-
         val structuralChanged = cache.trackEntitiesRef != trackEntities ||
             cache.structuralMetaHash != structuralMetaHash
 
-        val visibleTracks = if (structuralChanged) {
-            val visible = allTracks.filterNot { it.isHidden }
+        if (structuralChanged) {
+            // Rebuild the catalog only when track rows or grouping/visibility metadata change.
             cache.trackEntitiesRef = trackEntities
             cache.structuralMetaHash = structuralMetaHash
+            cache.trackEntitiesById = trackEntities.associateBy { it.id }
+            cache.trackMap.clear()
+            trackEntities.forEach { entity ->
+                cache.trackMap[entity.id] = entity.toDomain(metaMap[entity.id])
+            }
+            cache.metaById = metaMap
+            cache.catalogRevision++
+        } else {
+            // A favourite, play count, rating, note, or artwork change should replace only
+            // the affected Track object; unchanged Track instances remain referentially stable.
+            val changedMetaIds = HashSet<Long>()
+            for ((trackId, meta) in metaMap) {
+                if (cache.metaById[trackId] != meta) changedMetaIds.add(trackId)
+            }
+            for (trackId in cache.metaById.keys) {
+                if (trackId !in metaMap) changedMetaIds.add(trackId)
+            }
+            if (changedMetaIds.isNotEmpty()) {
+                for (trackId in changedMetaIds) {
+                    val entity = cache.trackEntitiesById[trackId] ?: continue
+                    cache.trackMap[trackId] = entity.toDomain(metaMap[trackId])
+                }
+                cache.metaById = metaMap
+                cache.catalogRevision++
+            }
+        }
+
+        // Reuse cached domain objects. The list container is cheap to refresh, but
+        // mapping every database row into a new Track object on each metadata update is not.
+        val allTracks = trackEntities.mapNotNull { entity -> cache.trackMap[entity.id] }
+        val trackMap: Map<Long, Track> = cache.trackMap
+
+        val visibleTracks = if (structuralChanged) {
+            val visible = allTracks.filterNot { it.isHidden }
             cache.visibleTracks = visible
             cache.albums = LibraryLogic.groupAlbums(visible)
             cache.artists = LibraryLogic.groupArtists(visible)
@@ -144,7 +185,7 @@ class LibraryViewModel(
             )
             visible
         } else {
-            // Structural grouping unchanged — update only transient track metadata references
+            // Structural grouping unchanged — update only references to changed domain rows.
             cache.visibleTracks.map { old -> trackMap[old.id] ?: old }.also {
                 cache.visibleTracks = it
             }
@@ -190,7 +231,8 @@ class LibraryViewModel(
             mostPlayed = mostPlayed,
             trackMap = trackMap,
             searchIndex = cache.searchIndex,
-            isLoaded = true
+            isLoaded = true,
+            catalogRevision = cache.catalogRevision
         )
     }
         .flowOn(Dispatchers.Default)
@@ -199,6 +241,30 @@ class LibraryViewModel(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = LibraryDerivedState()
         )
+
+    /**
+     * Room-backed Songs paging. Placeholders preserve absolute indexes for the alphabet rail
+     * and saved-song scroll anchor while pages are loaded on demand.
+     */
+    val pagedSongs: Flow<PagingData<TrackEntity>> = container.preferences.songSortFlow
+        .flatMapLatest { sortOrder ->
+            Pager(
+                config = PagingConfig(
+                    pageSize = 60,
+                    initialLoadSize = 90,
+                    prefetchDistance = 18,
+                    enablePlaceholders = true,
+                    maxSize = 240
+                ),
+                pagingSourceFactory = {
+                    container.database.trackDao().pagingVisibleTracks(
+                        sortField = sortOrder.field.name,
+                        ascending = sortOrder.ascending
+                    )
+                }
+            ).flow
+        }
+        .cachedIn(viewModelScope)
 
     val playlistsState: StateFlow<List<Playlist>> = combine(
         container.database.playlistDao().observePlaylists(),
