@@ -11,7 +11,9 @@ import com.meowmelody.music.core.DevicePerformance
 import com.meowmelody.music.domain.PerformanceMode
 
 class MeowMelodyApp : Application(), ImageLoaderFactory {
-    val container: AppContainer by lazy { AppContainer(this) }
+    private val containerDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { AppContainer(this) }
+    val container: AppContainer
+        get() = containerDelegate.value
 
     override fun newImageLoader(): ImageLoader {
         val profile = DevicePerformance.resolveProfile(this, PerformanceMode.AUTO)
@@ -36,16 +38,20 @@ class MeowMelodyApp : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_BACKGROUND) {
-            container.visualizerEngine.clearBuffers()
+        // A memory callback can arrive before any Activity has requested the dependency
+        // container. Do not initialize the database/audio stack just to handle that callback.
+        if (level >= TRIM_MEMORY_BACKGROUND && containerDelegate.isInitialized()) {
+            runCatching { container.visualizerEngine.clearBuffers() }
         }
     }
 
     override fun onTerminate() {
-        container.scanner.unregisterObserver()
-        container.visualizerEngine.stop()
-        container.audioEffectsManager.release()
-        container.playbackController.release()
+        if (containerDelegate.isInitialized()) {
+            runCatching { container.scanner.unregisterObserver() }
+            runCatching { container.visualizerEngine.stop() }
+            runCatching { container.audioEffectsManager.release() }
+            runCatching { container.playbackController.release() }
+        }
         super.onTerminate()
     }
 }
