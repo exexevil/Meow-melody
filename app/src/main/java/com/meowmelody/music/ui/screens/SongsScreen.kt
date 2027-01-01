@@ -281,7 +281,11 @@ fun SongsScreen(
                 }
             }
 
-            if (pagedItems.itemCount == 0 && !isLibraryLoaded) {
+            // Do not expose raw Room rows until the metadata-aware in-memory catalog has
+            // hydrated; this prevents a brief flash of uncustomized titles/favorite state.
+            if (!isLibraryLoaded ||
+                (pagedItems.itemCount > 0 && tracks.isNotEmpty() && trackMap.isEmpty())
+            ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
