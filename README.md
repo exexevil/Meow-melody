@@ -91,14 +91,23 @@ Library metadata updates reuse unchanged Track objects. Only tracks whose user m
 
 The baselineprofile test module contains a startup/navigation profile journey and Macrobenchmark scenarios for cold startup and Songs navigation/scroll frame timing.
 
-The profile producer is configured with a Gradle-managed Pixel 6 / API 33 emulator, so the commands below can run in CI or on a development machine without a USB-connected phone:
+The profile producer is configured with a Gradle-managed Pixel 6 / API 33 emulator, so the profile can be generated in CI without a USB-connected phone:
 
 ```bash
-./gradlew :app:generateReleaseBaselineProfile
-./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest
+./gradlew :app:generateReleaseBaselineProfile -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile
 ```
 
-The first command records a release Baseline Profile from the startup/navigation journey. Commit the generated rules from app/src/release/generated/baselineProfiles/ so release builds can package them (the exact variant source-set path is shown in Gradle output). The second command runs the Macrobenchmark scenarios on the same managed emulator. The generated Baseline Profile is copied to app/src/release/generated/baselineProfiles/ and must be committed so release APKs include it. Emulator measurements are useful for repeatable regression checks, but they are not representative of a user's physical phone; use a physical device for final speed comparisons.
+This filters the instrumentation run to BaselineProfileRule tests only. With `saveInSrc = true`, generated `baseline-prof.txt` and `startup-prof.txt` rules are saved under `app/src/release/generated/baselineProfiles/`; the trusted same-repository PR workflow commits every generated `.txt` rule to its branch. CI then assembles a Release APK and verifies that `assets/dexopt/baseline.prof` is packaged.
+
+For an emulator-only CI smoke/regression run, the workflow runs:
+
+```bash
+./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.meowmelody.music.baselineprofile.MeowMelodyMacrobenchmark \
+  -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
+```
+
+The EMULATOR suppression only permits the test to run; it does not make emulator timing representative of a real phone. For actual performance comparisons, connect a physical Android device and run `:baselineprofile:connectedBenchmarkReleaseAndroidTest` without the EMULATOR suppression. Compare median `timeToInitialDisplayMs` and `timeToFullDisplayMs`, plus frame timing P50/P90/P95/P99, on the same device, Android version, battery/thermal state, and library contents.
 
 Record median timeToInitialDisplayMs and timeToFullDisplayMs, plus frame timing P50/P90/P95/P99. Compare builds with and without the profile under the same device, Android version, battery/thermal state, and library contents. A successful compile alone does not prove a runtime speedup.
 
