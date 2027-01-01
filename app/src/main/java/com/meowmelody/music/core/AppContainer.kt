@@ -23,7 +23,10 @@ class AppContainer(context: Context) {
 
     val database: AppDatabase by lazy { AppDatabase.getInstance(appContext) }
     val preferences: PreferencesRepository by lazy { PreferencesRepository(appContext) }
-    val scanner: MediaStoreScanner by lazy { MediaStoreScanner(appContext, database, preferences) }
+
+    private val scannerDelegate = lazy { MediaStoreScanner(appContext, database, preferences) }
+    val scanner: MediaStoreScanner get() = scannerDelegate.value
+
     val metadataEditor: MetadataEditor by lazy { MetadataEditor(appContext, database) }
     val remoteMetadataRepository: RemoteMetadataRepository by lazy { RemoteMetadataRepository(appContext, database) }
     val cloudAccount: CloudAccountRepository by lazy { CloudAccountRepository(appContext) }
@@ -32,9 +35,16 @@ class AppContainer(context: Context) {
     val queueRepository: QueueRepository by lazy { QueueRepository(database) }
     val backupManager: BackupManager by lazy { BackupManager(appContext, database, preferences) }
     val playlistExporter: PlaylistExporter by lazy { PlaylistExporter(appContext) }
-    val audioEffectsManager: AudioEffectsManager by lazy { AudioEffectsManager(appContext) }
-    val visualizerEngine: AudioVisualizerEngine by lazy { AudioVisualizerEngine() }
-    val playbackController: PlaybackController by lazy { PlaybackController(appContext, visualizerEngine) }
+
+    private val audioEffectsManagerDelegate = lazy { AudioEffectsManager(appContext) }
+    val audioEffectsManager: AudioEffectsManager get() = audioEffectsManagerDelegate.value
+
+    private val visualizerEngineDelegate = lazy { AudioVisualizerEngine() }
+    val visualizerEngine: AudioVisualizerEngine get() = visualizerEngineDelegate.value
+
+    private val playbackControllerDelegate = lazy { PlaybackController(appContext, visualizerEngine) }
+    val playbackController: PlaybackController get() = playbackControllerDelegate.value
+
     // Strictly lazy-initialized so cold startup allocates zero AI state unless opened by the user
     val aiCoordinator: OnDeviceAiCoordinator by lazy { OnDeviceAiCoordinator(appContext, database) }
 
@@ -44,5 +54,34 @@ class AppContainer(context: Context) {
 
     fun resolvePerformanceProfile(mode: PerformanceMode): PerformanceProfile {
         return DevicePerformance.resolveProfile(appContext, mode)
+    }
+
+    /**
+     * Memory callbacks must never instantiate a resource just to clear it.
+     * Only touch the visualizer if it was already created by normal app use.
+     */
+    fun clearInitializedMemory() {
+        if (visualizerEngineDelegate.isInitialized()) {
+            runCatching { visualizerEngineDelegate.value.clearBuffers() }
+        }
+    }
+
+    /**
+     * Process teardown is best-effort. Check each lazy delegate independently so cleanup
+     * cannot create a scanner, audio engine, effect manager, or controller that was never used.
+     */
+    fun releaseInitializedComponents() {
+        if (scannerDelegate.isInitialized()) {
+            runCatching { scannerDelegate.value.unregisterObserver() }
+        }
+        if (playbackControllerDelegate.isInitialized()) {
+            runCatching { playbackControllerDelegate.value.release() }
+        }
+        if (audioEffectsManagerDelegate.isInitialized()) {
+            runCatching { audioEffectsManagerDelegate.value.release() }
+        }
+        if (visualizerEngineDelegate.isInitialized()) {
+            runCatching { visualizerEngineDelegate.value.stop() }
+        }
     }
 }

@@ -2,12 +2,14 @@ package com.meowmelody.music.cloud
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.meowmelody.music.BuildConfig
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.handleDeeplinks
 import io.github.jan.supabase.auth.providers.Google
 import io.github.jan.supabase.createSupabaseClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,42 +23,74 @@ data class CloudAccountState(
 
 class CloudAccountRepository(context: Context) {
     private val appContext = context.applicationContext
-    val isConfigured: Boolean =
-        BuildConfig.SUPABASE_URL.isNotBlank() && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()
+    private val supabaseUrl = BuildConfig.SUPABASE_URL.trim().trimEnd('/')
+    private val supabaseAnonKey = BuildConfig.SUPABASE_ANON_KEY.trim()
 
-    private val client = if (isConfigured) {
-        createSupabaseClient(
-            supabaseUrl = BuildConfig.SUPABASE_URL,
-            supabaseKey = BuildConfig.SUPABASE_ANON_KEY
-        ) {
-            install(Auth) {
-                scheme = AUTH_SCHEME
-                host = AUTH_HOST
-                flowType = io.github.jan.supabase.auth.FlowType.PKCE
-            }
+    // Validate the public project endpoint without constructing the SDK client.
+    // Cloud auth is optional and must not add SDK initialization to every offline launch.
+    val isConfigured: Boolean = runCatching {
+        val parsed = Uri.parse(supabaseUrl)
+        parsed.scheme.equals("https", ignoreCase = true) &&
+            !parsed.host.isNullOrBlank() &&
+            supabaseAnonKey.isNotBlank()
+    }.getOrDefault(false)
+
+    private val clientDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        if (!isConfigured) {
+            null
+        } else {
+            runCatching {
+                createSupabaseClient(
+                    supabaseUrl = supabaseUrl,
+                    supabaseKey = supabaseAnonKey
+                ) {
+                    install(Auth) {
+                        scheme = AUTH_SCHEME
+                        host = AUTH_HOST
+                        flowType = io.github.jan.supabase.auth.FlowType.PKCE
+                    }
+                }
+            }.getOrNull()
         }
-    } else null
+    }
+
+    private val client get() = clientDelegate.value
+
+    private fun unavailableMessage(clientAvailable: Boolean = false): String? = when {
+        !isConfigured -> "Add a valid Supabase HTTPS URL and anon key to enable cloud sync."
+        !clientAvailable -> "Cloud sync is unavailable. Local music playback is still available."
+        else -> null
+    }
 
     private val mutableState = MutableStateFlow(
         CloudAccountState(
             configured = isConfigured,
-            message = if (isConfigured) null else "Cloud account needs Supabase project configuration."
+            message = unavailableMessage(clientAvailable = isConfigured)
         )
     )
     val state: StateFlow<CloudAccountState> = mutableState.asStateFlow()
 
     suspend fun refresh() {
-        val email = runCatching { client?.auth?.currentUserOrNull()?.email }.getOrNull()
+        val supabase = client
+        val email = try {
+            supabase?.auth?.currentUserOrNull()?.email
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         mutableState.value = mutableState.value.copy(
             email = email,
-            configured = isConfigured,
+            configured = supabase != null,
             busy = false,
-            message = if (isConfigured) null else "Add Supabase URL and anon key to enable cloud sync."
+            message = unavailableMessage(clientAvailable = supabase != null)
         )
     }
 
     suspend fun signInWithGoogle() {
-        val supabase = client ?: error("Cloud account is not configured yet.")
+        val supabase = client ?: error(
+            unavailableMessage(clientAvailable = false) ?: "Cloud account is not available."
+        )
         mutableState.value = mutableState.value.copy(busy = true, message = "Opening Google sign-in…")
         try {
             supabase.auth.signInWith(Google)
@@ -76,13 +110,25 @@ class CloudAccountRepository(context: Context) {
     }
 
     fun handleDeepLink(intent: Intent?) {
-        if (intent == null) return
+        val callbackUri: Uri = intent?.data ?: return
+        // Do not instantiate Supabase on normal launcher starts or audio-file VIEW intents.
+        if (!callbackUri.scheme.equals(AUTH_SCHEME, ignoreCase = true) ||
+            !callbackUri.host.equals(AUTH_HOST, ignoreCase = true)
+        ) return
+
         val supabase = client ?: return
         runCatching { supabase.handleDeeplinks(intent) }
     }
 
-    suspend fun accessToken(): String? =
-        runCatching { client?.auth?.currentSessionOrNull()?.accessToken }.getOrNull()
+    suspend fun accessToken(): String? {
+        return try {
+            client?.auth?.currentSessionOrNull()?.accessToken
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     suspend fun setMessage(message: String?, busy: Boolean = false) {
         mutableState.value = mutableState.value.copy(message = message, busy = busy)
