@@ -77,7 +77,9 @@ fun PlaylistsScreen(
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onEditMetadata: (Track) -> Unit
+    onEditMetadata: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
+    onToggleHide: (Track) -> Unit = {}
 ) {
     val accent = LocalMeowAccent.current
     var showCreate by remember { mutableStateOf(false) }
@@ -96,7 +98,9 @@ fun PlaylistsScreen(
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
             onAddToPlaylist = onAddToPlaylist,
-            onEditMetadata = onEditMetadata
+            onEditMetadata = onEditMetadata,
+            onPlayNext = onPlayNext,
+            onToggleHide = onToggleHide
         )
         return
     }
@@ -237,7 +241,9 @@ fun FavoritesScreen(
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onEditMetadata: (Track) -> Unit
+    onEditMetadata: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
+    onToggleHide: (Track) -> Unit = {}
 ) {
     val accent = LocalMeowAccent.current
     val favs = tracks
@@ -269,11 +275,11 @@ fun FavoritesScreen(
                         isCurrent = track.id == currentTrackId,
                         onClick = { onPlayTracks(favs, idx, false) },
                         onToggleFavorite = { onToggleFavorite(track) },
-                        onPlayNext = { onAddToQueue(listOf(track)) },
+                        onPlayNext = { onPlayNext(track) },
                         onAddToQueue = { onAddToQueue(listOf(track)) },
                         onAddToPlaylist = { onAddToPlaylist(track) },
                         onEditMetadata = { onEditMetadata(track) },
-                        onToggleHide = {}
+                        onToggleHide = { onToggleHide(track) }
                     )
                 }
             }
