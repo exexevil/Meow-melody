@@ -111,7 +111,7 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest :baselineprofile:assemble --no-daemon --stacktrace
 
       - name: Generate release Baseline Profile on API 33 managed emulator
-        run: ./gradlew :app:generateReleaseBaselineProfile --no-daemon --stacktrace
+        run: ./gradlew :app:generateReleaseBaselineProfile -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile --no-daemon --stacktrace
 
       - name: Commit generated Baseline Profile to trusted PR branch
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('app/src/release/generated/baselineProfiles/baseline-prof.txt') != ''
@@ -147,8 +147,8 @@ jobs:
               ...(sha ? { sha } : {})
             });
 
-      - name: Run startup and frame Macrobenchmarks on API 33 managed emulator
-        run: ./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest --no-daemon --stacktrace
+      - name: Run startup and frame Macrobenchmarks on API 33 managed emulator (smoke/regression only)
+        run: ./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.meowmelody.music.baselineprofile.MeowMelodyMacrobenchmark -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR --no-daemon --stacktrace
 
       - name: Upload generated Baseline Profile
         if: always()
