@@ -44,8 +44,7 @@ data class MusicVisualFeatures(
  */
 enum class VisualizerConsumer(val mask: Int) {
     FOREGROUND_VISUALIZER(1 shl 0),
-    GLOBAL_BACKGROUND(1 shl 1),
-    SNOW_PARTICLES(1 shl 2)
+    GLOBAL_BACKGROUND(1 shl 1)
 }
 
 /**
@@ -124,7 +123,7 @@ class AudioVisualizerEngine {
 
     private fun hasOnlyPassiveVisualConsumers(mask: Int): Boolean {
         val passiveVisualMask =
-            VisualizerConsumer.GLOBAL_BACKGROUND.mask or VisualizerConsumer.SNOW_PARTICLES.mask
+            VisualizerConsumer.GLOBAL_BACKGROUND.mask
         return mask != 0 && (mask and passiveVisualMask) == mask
     }
 
