@@ -9,7 +9,7 @@ import org.junit.Test
 class SnowParticleOverlayTest {
 
     @Test
-    fun `balanced mode keeps a moderate independent snowfall workload`() {
+    fun `balanced mode targets 35 fps with a moderate particle budget`() {
         val policy = resolveSnowAnimationPolicy(
             tier = DeviceTier.MID_RANGE,
             visible = true,
@@ -20,12 +20,12 @@ class SnowParticleOverlayTest {
             isPowerSaveMode = false
         )
         assertTrue(policy.shouldAnimate)
-        assertEquals(28, policy.targetFps)
-        assertEquals(34, policy.particleCount)
+        assertEquals(35, policy.targetFps)
+        assertEquals(40, policy.particleCount)
     }
 
     @Test
-    fun `reduced performance uses a smaller snowfall budget`() {
+    fun `reduced performance lowers frame and particle budgets`() {
         val policy = resolveSnowAnimationPolicy(
             tier = DeviceTier.LOW_END,
             visible = true,
@@ -36,12 +36,12 @@ class SnowParticleOverlayTest {
             isPowerSaveMode = false
         )
         assertTrue(policy.shouldAnimate)
-        assertEquals(20, policy.targetFps)
-        assertEquals(20, policy.particleCount)
+        assertEquals(24, policy.targetFps)
+        assertEquals(18, policy.particleCount)
     }
 
     @Test
-    fun `full performance bypasses adaptive and battery saver caps`() {
+    fun `full performance targets 35 fps without audio coupling`() {
         val policy = resolveSnowAnimationPolicy(
             tier = DeviceTier.LOW_END,
             visible = true,
@@ -53,12 +53,12 @@ class SnowParticleOverlayTest {
             fullPerformanceMode = true
         )
         assertTrue(policy.shouldAnimate)
-        assertEquals(60, policy.targetFps)
-        assertEquals(88, policy.particleCount)
+        assertEquals(35, policy.targetFps)
+        assertEquals(56, policy.particleCount)
     }
 
     @Test
-    fun `battery saver reduces but does not freeze snowfall`() {
+    fun `battery saver reduces snowfall workload`() {
         val policy = resolveSnowAnimationPolicy(
             tier = DeviceTier.MID_RANGE,
             visible = true,
@@ -70,7 +70,23 @@ class SnowParticleOverlayTest {
         )
         assertTrue(policy.shouldAnimate)
         assertEquals(15, policy.targetFps)
-        assertEquals(17, policy.particleCount)
+        assertEquals(20, policy.particleCount)
+    }
+
+    @Test
+    fun `system animation restriction reduces the visual workload`() {
+        val policy = resolveSnowAnimationPolicy(
+            tier = DeviceTier.MID_RANGE,
+            visible = true,
+            isForeground = true,
+            animationsEnabled = true,
+            reducedMotion = false,
+            systemAnimatorDisabled = true,
+            isPowerSaveMode = false
+        )
+        assertTrue(policy.shouldAnimate)
+        assertEquals(18, policy.targetFps)
+        assertEquals(30, policy.particleCount)
     }
 
     @Test
