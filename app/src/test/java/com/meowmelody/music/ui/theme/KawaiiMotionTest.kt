@@ -1,9 +1,39 @@
 package com.meowmelody.music.ui.theme
 
+import com.meowmelody.music.core.DeviceTier
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KawaiiMotionTest {
+
+    @Test
+    fun `full performance mode enables VSync-ready Kawaii motion on every hardware tier`() {
+        val config = resolveKawaiiMotionConfig(
+            tier = DeviceTier.LOW_END,
+            reducedMotion = false,
+            fullPerformanceMode = true
+        )
+        assertEquals(44, config.maxParticles)
+        assertEquals(16, config.frameStepMs)
+        assertTrue(config.animateClouds)
+        assertTrue(config.animateParticles)
+        assertTrue(config.animateMascot)
+    }
+
+    @Test
+    fun `reduced motion remains authoritative in full performance mode`() {
+        val config = resolveKawaiiMotionConfig(
+            tier = DeviceTier.HIGH_END,
+            reducedMotion = true,
+            fullPerformanceMode = true
+        )
+        assertFalse(config.animateClouds)
+        assertFalse(config.animateParticles)
+        assertFalse(config.animateMascot)
+        assertEquals(0, config.frameStepMs)
+    }
 
     @Test
     fun `loop progress advances according to elapsed time`() {

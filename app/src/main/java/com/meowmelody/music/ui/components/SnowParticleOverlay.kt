@@ -1,6 +1,5 @@
 package com.meowmelody.music.ui.components
 
-import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -16,14 +15,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meowmelody.music.audio.AudioVisualizerEngine
-import com.meowmelody.music.audio.MusicVisualFeatures
 import com.meowmelody.music.core.DeviceTier
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
 import kotlin.math.PI
 import kotlin.math.sin
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import androidx.compose.runtime.withFrameNanos
+import com.meowmelody.music.ui.lighting.consumeFrameClock
+import com.meowmelody.music.ui.lighting.smoothVisualValue
 
 private data class SnowflakeSeed(
     val x: Float,
@@ -164,6 +164,9 @@ fun SnowParticleOverlay(
         initialValue = MusicVisualFeatures.IDLE
     )
     val phaseSeconds = remember { mutableFloatStateOf(0f) }
+    val displayEnergy = remember { mutableFloatStateOf(0f) }
+    val displayBass = remember { mutableFloatStateOf(0f) }
+    val displayBeat = remember { mutableFloatStateOf(0f) }
 
     val wantsAudioFeatures = shouldAnimate && playbackIsPlaying
 
@@ -174,26 +177,43 @@ fun SnowParticleOverlay(
         }
     }
 
-    // Use elapsed-time updates rather than relying on a display-frame callback. This keeps the
-    // animation clock reliable across refresh-rate changes and low-power frame throttling.
+    // VSync-paced updates avoid timer drift; elapsed time keeps speed refresh-rate independent.
     LaunchedEffect(shouldAnimate, targetFps, performanceProfile.fullPerformanceMode) {
         if (!shouldAnimate) return@LaunchedEffect
-
-        val frameIntervalMs = resolveSnowFrameIntervalMs(
-            targetFps = targetFps,
-            fullPerformanceMode = performanceProfile.fullPerformanceMode
-        )
-        val maxElapsedNs = frameIntervalMs * 3L * 1_000_000L
-        var lastFrameNs = SystemClock.elapsedRealtimeNanos()
+        var lastFrameNs = 0L
 
         while (isActive) {
-            delay(frameIntervalMs)
-            val nowNs = SystemClock.elapsedRealtimeNanos()
-            val elapsedNs = (nowNs - lastFrameNs).coerceIn(0L, maxElapsedNs)
-            lastFrameNs = nowNs
-
-            val deltaSeconds = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.10f)
-            phaseSeconds.floatValue = (phaseSeconds.floatValue + deltaSeconds) % 120f
+            withFrameNanos { frameTimeNs ->
+                val step = consumeFrameClock(lastFrameNs, frameTimeNs, targetFps)
+                if (step != null) {
+                    lastFrameNs = step.nextFrameNanos
+                    val dt = step.elapsedSeconds
+                    val audio = featuresState.value
+                    val playing = audio.isPlaying && shouldAnimate
+                    displayEnergy.floatValue = smoothVisualValue(
+                        displayEnergy.floatValue,
+                        if (playing) audio.energyEnvelope else 0f,
+                        dt,
+                        attackSeconds = 0.055f,
+                        releaseSeconds = 0.18f
+                    )
+                    displayBass.floatValue = smoothVisualValue(
+                        displayBass.floatValue,
+                        if (playing) audio.bass else 0f,
+                        dt,
+                        attackSeconds = 0.035f,
+                        releaseSeconds = 0.14f
+                    )
+                    displayBeat.floatValue = smoothVisualValue(
+                        displayBeat.floatValue,
+                        if (playing) audio.beatPulse else 0f,
+                        dt,
+                        attackSeconds = 0.022f,
+                        releaseSeconds = 0.12f
+                    )
+                    phaseSeconds.floatValue = (phaseSeconds.floatValue + dt) % 120f
+                }
+            }
         }
     }
 
@@ -204,10 +224,9 @@ fun SnowParticleOverlay(
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
 
-        val audio: MusicVisualFeatures = featuresState.value
-        val energy = if (audio.isPlaying && shouldAnimate) audio.energyEnvelope.coerceIn(0f, 1f) else 0f
-        val bass = if (audio.isPlaying && shouldAnimate) audio.bass.coerceIn(0f, 1f) else 0f
-        val beat = if (audio.isPlaying && shouldAnimate) audio.beatPulse.coerceIn(0f, 1f) else 0f
+        val energy = if (shouldAnimate) displayEnergy.floatValue else 0f
+        val bass = if (shouldAnimate) displayBass.floatValue else 0f
+        val beat = if (shouldAnimate) displayBeat.floatValue else 0f
         val time = if (shouldAnimate) phaseSeconds.floatValue else 0f
         val densityScale = density
 

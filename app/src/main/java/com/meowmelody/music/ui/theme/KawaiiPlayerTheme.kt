@@ -63,7 +63,8 @@ private val KawaiiMaterialColors = lightColorScheme(
  */
 fun resolveKawaiiMotionConfig(
     tier: DeviceTier,
-    reducedMotion: Boolean
+    reducedMotion: Boolean,
+    fullPerformanceMode: Boolean = false
 ): KawaiiMotionConfig {
     if (reducedMotion) {
         return KawaiiMotionConfig(
@@ -72,6 +73,15 @@ fun resolveKawaiiMotionConfig(
             animateParticles = false,
             animateMascot = false,
             frameStepMs = 0
+        )
+    }
+    if (fullPerformanceMode) {
+        return KawaiiMotionConfig(
+            maxParticles = 44,
+            animateClouds = true,
+            animateParticles = true,
+            animateMascot = true,
+            frameStepMs = 16
         )
     }
     return when (tier) {

@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +90,8 @@ import com.meowmelody.music.ui.theme.resolveKawaiiMotionConfig
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import com.meowmelody.music.ui.theme.advanceKawaiiLoopProgress
+import com.meowmelody.music.ui.lighting.consumeFrameClock
+import com.meowmelody.music.ui.lighting.smoothVisualValue
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -146,7 +149,8 @@ fun KawaiiNowPlayingContent(
     val motionCfg = remember(performanceProfile.tier, playerCfg.kawaiiReducedMotion, globalReducedMotion) {
         resolveKawaiiMotionConfig(
             tier = performanceProfile.tier,
-            reducedMotion = playerCfg.kawaiiReducedMotion || globalReducedMotion
+            reducedMotion = playerCfg.kawaiiReducedMotion || globalReducedMotion,
+            fullPerformanceMode = performanceProfile.fullPerformanceMode
         )
     }
 
@@ -614,35 +618,38 @@ private fun KawaiiAmbientLayer(
     modifier: Modifier = Modifier
 ) {
     val progressState = remember { mutableFloatStateOf(0f) }
+    val displayBeatPulse = remember { mutableFloatStateOf(0f) }
+    val heartPath = remember { createMiniHeartPath() }
+    val sparklePath = remember { createSparkleStarPath() }
+
     LaunchedEffect(animateClouds, animateParticles, frameStepMs) {
         if ((!animateClouds && !animateParticles) || frameStepMs <= 0) {
             progressState.floatValue = 0f
+            displayBeatPulse.floatValue = 0f
             return@LaunchedEffect
         }
 
-        val frameIntervalNs = frameStepMs.coerceAtLeast(16).toLong() * 1_000_000L
+        val targetFps = (1000 / frameStepMs.coerceAtLeast(16)).coerceIn(1, 60)
         var lastFrameNs = 0L
         while (isActive) {
             withFrameNanos { frameTimeNs ->
-                if (lastFrameNs == 0L) {
-                    lastFrameNs = frameTimeNs
-                } else {
-                    val elapsedNs = (frameTimeNs - lastFrameNs).coerceAtLeast(0L)
-                    if (elapsedNs >= frameIntervalNs) {
-                        val boundedElapsedNs = elapsedNs.coerceAtMost(frameIntervalNs * 3L)
-                        progressState.floatValue = advanceKawaiiLoopProgress(
-                            progressState.floatValue,
-                            boundedElapsedNs,
-                            12_000
-                        )
-                        // Preserve the cadence remainder so 22ms/33ms budgets do not
-                        // collapse to every second display frame on a 60Hz panel.
-                        lastFrameNs = if (elapsedNs > frameIntervalNs * 3L) {
-                            frameTimeNs
-                        } else {
-                            lastFrameNs + frameIntervalNs
-                        }
-                    }
+                val step = consumeFrameClock(lastFrameNs, frameTimeNs, targetFps)
+                if (step != null) {
+                    lastFrameNs = step.nextFrameNanos
+                    val elapsedNs = (step.elapsedSeconds * 1_000_000_000f).toLong()
+                    progressState.floatValue = advanceKawaiiLoopProgress(
+                        progressState.floatValue,
+                        elapsedNs,
+                        12_000
+                    )
+                    val targetBeat = if (animateParticles) beatPulseProvider() else 0f
+                    displayBeatPulse.floatValue = smoothVisualValue(
+                        displayBeatPulse.floatValue,
+                        targetBeat,
+                        step.elapsedSeconds,
+                        attackSeconds = 0.025f,
+                        releaseSeconds = 0.13f
+                    )
                 }
             }
         }
@@ -652,7 +659,7 @@ private fun KawaiiAmbientLayer(
         val w = size.width
         val h = size.height
         val progress = progressState.floatValue
-        val beatBoost = 1f + beatPulseProvider().coerceIn(0f, 1f) * 0.22f
+        val beatBoost = 1f + displayBeatPulse.floatValue * 0.22f
         val cloudDrift = if (animateClouds) sin(progress * 2f * PI.toFloat()) * w * 0.04f else 0f
 
         // Soft top & bottom pastel clouds
@@ -678,9 +685,9 @@ private fun KawaiiAmbientLayer(
             val r = seed.radiusDp * density * beatBoost
 
             when (seed.kind) {
-                0 -> drawMiniHeart(Offset(px, py), r, heartColor.copy(alpha = 0.42f))
-                1 -> drawSparkleStar(Offset(px, py), r * 1.05f, starColor.copy(alpha = 0.56f))
-                2 -> drawSparkleStar(Offset(px, py), r * 0.85f, lavenderColor.copy(alpha = 0.50f))
+                0 -> drawCenteredPath(heartPath, Offset(px, py), r, heartColor.copy(alpha = 0.42f))
+                1 -> drawCenteredPath(sparklePath, Offset(px, py), r * 1.05f, starColor.copy(alpha = 0.56f))
+                2 -> drawCenteredPath(sparklePath, Offset(px, py), r * 0.85f, lavenderColor.copy(alpha = 0.50f))
                 else -> drawMiniMusicNote(
                     Offset(px, py),
                     r,
@@ -697,27 +704,36 @@ private fun DrawScope.drawPastelCloud(cx: Float, cy: Float, radius: Float, color
     drawCircle(color = color, radius = radius * 0.42f, center = Offset(cx + radius * 0.40f, cy + radius * 0.10f))
 }
 
-private fun DrawScope.drawMiniHeart(center: Offset, r: Float, color: Color) {
-    val path = Path().apply {
-        moveTo(center.x, center.y + r * 0.7f)
-        cubicTo(center.x - r * 1.25f, center.y - r * 0.1f, center.x - r * 0.65f, center.y - r * 1.15f, center.x, center.y - r * 0.35f)
-        cubicTo(center.x + r * 0.65f, center.y - r * 1.15f, center.x + r * 1.25f, center.y - r * 0.1f, center.x, center.y + r * 0.7f)
-        close()
-    }
-    drawPath(path, color)
+private fun createMiniHeartPath(): Path = Path().apply {
+    moveTo(0f, 0.7f)
+    cubicTo(-1.25f, -0.1f, -0.65f, -1.15f, 0f, -0.35f)
+    cubicTo(0.65f, -1.15f, 1.25f, -0.1f, 0f, 0.7f)
+    close()
 }
 
-private fun DrawScope.drawSparkleStar(center: Offset, r: Float, color: Color) {
-    val path = Path()
+private fun createSparkleStarPath(): Path = Path().apply {
     for (i in 0 until 8) {
         val angle = i * (PI / 4.0)
-        val dist = if (i % 2 == 0) r else r * 0.30f
-        val x = center.x + (cos(angle) * dist).toFloat()
-        val y = center.y + (sin(angle) * dist).toFloat()
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        val distance = if (i % 2 == 0) 1f else 0.30f
+        val x = (cos(angle) * distance).toFloat()
+        val y = (sin(angle) * distance).toFloat()
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
     }
-    path.close()
-    drawPath(path, color)
+    close()
+}
+
+private fun DrawScope.drawCenteredPath(
+    path: Path,
+    center: Offset,
+    radius: Float,
+    color: Color
+) {
+    withTransform({
+        translate(left = center.x, top = center.y)
+        scale(scaleX = radius, scaleY = radius, pivot = Offset.Zero)
+    }) {
+        drawPath(path, color)
+    }
 }
 
 private fun DrawScope.drawMiniMusicNote(center: Offset, r: Float, color: Color) {

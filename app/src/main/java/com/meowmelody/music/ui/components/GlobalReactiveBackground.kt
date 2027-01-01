@@ -2,7 +2,6 @@ package com.meowmelody.music.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -29,7 +29,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.meowmelody.music.audio.AudioVisualizerEngine
-import com.meowmelody.music.audio.MusicVisualFeatures
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.LocalMeowAccent
 import com.meowmelody.music.domain.AnimatedLightingMode
@@ -38,9 +37,11 @@ import com.meowmelody.music.domain.GlobalBackgroundSettings
 import com.meowmelody.music.domain.GlobalBackgroundStyle
 import com.meowmelody.music.ui.lighting.ArtworkPaletteCache
 import com.meowmelody.music.ui.lighting.LightingMath
+import com.meowmelody.music.ui.lighting.consumeFrameClock
 import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
-import kotlinx.coroutines.delay
+import com.meowmelody.music.ui.lighting.smoothVisualValue
 import kotlinx.coroutines.isActive
+import androidx.compose.runtime.withFrameNanos
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -175,55 +176,94 @@ fun GlobalReactiveBackground(
         return
     }
 
-    var phase by remember { mutableFloatStateOf(0f) }
+    val phase = remember { mutableFloatStateOf(0f) }
+    val displayBass = remember { mutableFloatStateOf(0f) }
+    val displayMid = remember { mutableFloatStateOf(0f) }
+    val displayEnergy = remember { mutableFloatStateOf(0f) }
+    val displayBeat = remember { mutableFloatStateOf(0f) }
+    val displayIsPlaying = remember { mutableStateOf(false) }
 
+    // Sample the shared FFT features on VSync, then smooth them at display cadence.
+    // Mutable draw-state reads stay in the drawing phase instead of recomposing this root.
     LaunchedEffect(isForeground, initialSpec.targetFps, lightingActive) {
         if (!isForeground || !lightingActive || initialSpec.targetFps <= 0) return@LaunchedEffect
-        val stepMs = (1000L / initialSpec.targetFps).coerceAtLeast(16L) // Full Performance supports up to 60 FPS
-        val maxElapsedNs = stepMs * 1_000_000L * 3L
-        var lastFrameNs = SystemClock.elapsedRealtimeNanos()
+        var lastFrameNs = 0L
         while (isActive) {
-            val nowNs = SystemClock.elapsedRealtimeNanos()
-            val elapsedNs = (nowNs - lastFrameNs).coerceIn(0L, maxElapsedNs)
-            lastFrameNs = nowNs
-
-            val f = featuresState.value
-            val speedBoost = if (f.isPlaying) {
-                (0.95f + f.energyEnvelope * 1.25f + f.beatPulse * 0.65f)
-            } else {
-                0.18f // Gentle restful breath when paused
+            withFrameNanos { frameTimeNs ->
+                val step = consumeFrameClock(lastFrameNs, frameTimeNs, initialSpec.targetFps)
+                if (step != null) {
+                    lastFrameNs = step.nextFrameNanos
+                    val audio = featuresState.value
+                    val dt = step.elapsedSeconds
+                    displayIsPlaying.value = audio.isPlaying
+                    displayBass.floatValue = smoothVisualValue(
+                        displayBass.floatValue,
+                        if (audio.isPlaying) audio.bass else 0f,
+                        dt,
+                        attackSeconds = 0.035f,
+                        releaseSeconds = 0.14f
+                    )
+                    displayMid.floatValue = smoothVisualValue(
+                        displayMid.floatValue,
+                        if (audio.isPlaying) audio.mid else 0f,
+                        dt,
+                        attackSeconds = 0.055f,
+                        releaseSeconds = 0.18f
+                    )
+                    displayEnergy.floatValue = smoothVisualValue(
+                        displayEnergy.floatValue,
+                        if (audio.isPlaying) audio.energyEnvelope else 0f,
+                        dt,
+                        attackSeconds = 0.055f,
+                        releaseSeconds = 0.20f
+                    )
+                    displayBeat.floatValue = smoothVisualValue(
+                        displayBeat.floatValue,
+                        if (audio.isPlaying) audio.beatPulse else 0f,
+                        dt,
+                        attackSeconds = 0.022f,
+                        releaseSeconds = 0.12f
+                    )
+                    val speedBoost = if (audio.isPlaying) {
+                        0.95f + displayEnergy.floatValue * 1.25f + displayBeat.floatValue * 0.65f
+                    } else {
+                        0.18f
+                    }
+                    phase.floatValue =
+                        (phase.floatValue + 0.495f * speedBoost * dt) % (2f * PI.toFloat())
+                }
             }
-            // Time-based motion keeps perceived speed consistent across device FPS tiers
-            // and avoids slowing down when a frame misses its ideal delay.
-            phase = (phase + 0.495f * speedBoost * (elapsedNs / 1_000_000_000f)) % (2f * PI.toFloat())
-            delay(stepMs)
         }
     }
-
-    val ribbonPath = remember { Path() }
     val intensity = settings.intensity.coerceIn(0.1f, 1f)
     val isEnhanced = settings.lightingMode == AnimatedLightingMode.ENHANCED
 
-    Canvas(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(baseBg)
-    ) {
+            .drawWithCache {
+                // Cache size-dependent drawing geometry; rebuild only after a size change.
+                val ribbonPath = Path()
+                val ribbonXFractions = FloatArray(15) { it / 14f }
+                onDrawBehind {
         val w = size.width
         val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
+        if (w <= 0f || h <= 0f) return@onDrawBehind
 
         val colorA = colorAState.value
         val colorB = colorBState.value
-        val features: MusicVisualFeatures = featuresState.value
+        val isPlaying = displayIsPlaying.value
+        val audioEnergy = displayEnergy.floatValue
+        val beatPulse = displayBeat.floatValue
         val spec = LightingMath.resolveLightingFrameSpec(
             mode = settings.lightingMode,
             lightingIntensity = settings.lightingIntensity,
             backgroundEnabled = settings.enabled,
             baseOpacity = settings.opacity,
-            isPlaying = features.isPlaying,
-            audioEnergy = features.energyEnvelope,
-            beatPulse = features.beatPulse,
+            isPlaying = isPlaying,
+            audioEnergy = audioEnergy,
+            beatPulse = beatPulse,
             deviceTier = performanceProfile.tier,
             requestedFps = if (fullPerformanceMode) 60 else settings.targetFps,
             lowPowerMode = settings.lowPowerMode && !fullPerformanceMode,
@@ -233,11 +273,11 @@ fun GlobalReactiveBackground(
             fullPerformanceMode = fullPerformanceMode
         )
 
-        val bass = features.bass * intensity
-        val mid = features.mid * intensity
-        val pulse = features.beatPulse * intensity
-        val env = features.energyEnvelope * intensity
-        val p = phase
+        val bass = displayBass.floatValue * intensity
+        val mid = displayMid.floatValue * intensity
+        val pulse = displayBeat.floatValue * intensity
+        val env = displayEnergy.floatValue * intensity
+        val p = phase.floatValue
 
         val alphaA = spec.primaryGlowAlpha
         val alphaB = spec.secondaryGlowAlpha
@@ -316,9 +356,8 @@ fun GlobalReactiveBackground(
                     val baseY = h * (0.34f + r * 0.30f)
                     val amp = h * (0.04f + (if (r == 0) bass else mid) * 0.09f)
                     val freq = if (r == 0) 2.2f else 3.1f
-                    val step = w / 14f
                     for (i in 0..14) {
-                        val x = i * step
+                        val x = ribbonXFractions[i] * w
                         val t = x / w
                         val y = baseY + sin(t * freq * PI.toFloat() + p + r * 1.4f) * amp
                         if (i == 0) ribbonPath.moveTo(x, y) else ribbonPath.lineTo(x, y)
@@ -367,5 +406,7 @@ fun GlobalReactiveBackground(
                 center = dockCenter
             )
         }
-    }
+                }
+            }
+    )
 }
