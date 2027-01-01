@@ -1294,21 +1294,27 @@ private fun MeowMelodyRootApp(
                 )
             }
 
-            // Music-reactive particles share the existing PCM/FFT engine. They are
-            // app-wide, pointer-transparent, and detached before the full-screen player opens.
-            AudioReactiveParticleOverlay(
-                visualizerEngine = container.visualizerEngine,
-                performanceProfile = performanceProfile,
-                visible = !showNowPlaying,
-                isPlaying = playbackMeta.isPlaying,
-                animationsEnabled = customization.animationSettings.enabled,
-                reducedMotion = customization.animationSettings.reducedMotion ||
-                    customization.globalBackground.reducedMotion,
-                onConsumerDemandChanged = { active ->
-                    container.playbackController.setAppParticlesConsumerActive(active)
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            // Do not compose or initialize the particle layer during cold start / idle playback.
+            // It is mounted only while music is playing on a regular (non-fullscreen) screen.
+            if (StartupLogic.shouldMountAudioReactiveParticles(
+                    isPlaying = playbackMeta.isPlaying,
+                    isFullscreenPlayerVisible = showNowPlaying
+                )
+            ) {
+                AudioReactiveParticleOverlay(
+                    visualizerEngine = container.visualizerEngine,
+                    performanceProfile = performanceProfile,
+                    visible = true,
+                    isPlaying = true,
+                    animationsEnabled = customization.animationSettings.enabled,
+                    reducedMotion = customization.animationSettings.reducedMotion ||
+                        customization.globalBackground.reducedMotion,
+                    onConsumerDemandChanged = { active ->
+                        container.playbackController.setAppParticlesConsumerActive(active)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             // Keep snowfall independent from playback and from the audio-reactive particle layer.
             // It remains visible on regular destinations only and keeps its existing behavior.
