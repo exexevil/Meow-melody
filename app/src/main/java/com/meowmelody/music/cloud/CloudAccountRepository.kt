@@ -28,7 +28,7 @@ class CloudAccountRepository(context: Context) {
             supabaseUrl = BuildConfig.SUPABASE_URL,
             supabaseKey = BuildConfig.SUPABASE_ANON_KEY
         ) {
-            install(Auth.withNative()) {
+            install(Auth) {
                 scheme = AUTH_SCHEME
                 host = AUTH_HOST
                 flowType = io.github.jan.supabase.auth.FlowType.PKCE
