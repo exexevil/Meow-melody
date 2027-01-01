@@ -1294,11 +1294,15 @@ private fun MeowMelodyRootApp(
                 )
             }
 
-            // Do not compose or initialize the particle layer during cold start / idle playback.
-            // It is mounted only while music is playing on a regular (non-fullscreen) screen.
+            // Audio-reactive particles are a Home-screen effect only. Do not compose them
+            // over Now Playing, Equalizer, Navigation Editor, More, or any other destination.
             if (StartupLogic.shouldMountAudioReactiveParticles(
                     isPlaying = playbackMeta.isPlaying,
-                    isFullscreenPlayerVisible = showNowPlaying
+                    activeDestination = activeDestination,
+                    isNowPlayingVisible = showNowPlaying,
+                    isEqualizerVisible = showEqualizer,
+                    isNavigationEditorVisible = showNavEditor,
+                    isMoreSheetVisible = showMoreSheet
                 )
             ) {
                 AudioReactiveParticleOverlay(
