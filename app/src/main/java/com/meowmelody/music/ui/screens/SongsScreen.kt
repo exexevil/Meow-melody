@@ -178,21 +178,24 @@ fun SongsScreen(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = {
-                            val chosen = sorted.filter { it.id in selectedIds }
+                            val actionTracks = if (sorted.size == tracks.size) sorted else tracks
+                            val chosen = actionTracks.filter { it.id in selectedIds }
                             chosen.firstOrNull()?.let(onAddToPlaylist)
                             selectedIds = emptySet()
                         }) {
                             Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add selected to playlist")
                         }
                         IconButton(onClick = {
-                            val chosen = sorted.filter { it.id in selectedIds }
+                            val actionTracks = if (sorted.size == tracks.size) sorted else tracks
+                            val chosen = actionTracks.filter { it.id in selectedIds }
                             onAddToQueue(chosen)
                             selectedIds = emptySet()
                         }) {
                             Icon(Icons.Rounded.QueueMusic, contentDescription = "Add selected to queue")
                         }
                         IconButton(onClick = {
-                            val chosen = sorted.filter { it.id in selectedIds }
+                            val actionTracks = if (sorted.size == tracks.size) sorted else tracks
+                            val chosen = actionTracks.filter { it.id in selectedIds }
                             chosen.forEach(onToggleFavorite)
                             selectedIds = emptySet()
                         }) {
@@ -326,14 +329,18 @@ fun SongsScreen(
                                 onClick = {
                                     if (multiSelectActive) {
                                         selectedIds = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id
-                                    } else if (sorted.size == tracks.size) {
-                                        onPlayTracks(sorted, idx, false)
                                     } else {
-                                        scope.launch {
-                                            val ordered = withContext(Dispatchers.Default) {
-                                                LibraryLogic.sortTracks(tracks, sortOrder)
+                                        val readyIndex = sorted.indexOfFirst { it.id == track.id }
+                                        if (readyIndex >= 0) {
+                                            onPlayTracks(sorted, readyIndex, false)
+                                        } else {
+                                            scope.launch {
+                                                val ordered = withContext(Dispatchers.Default) {
+                                                    LibraryLogic.sortTracks(tracks, sortOrder)
+                                                }
+                                                val targetIndex = ordered.indexOfFirst { it.id == track.id }
+                                                if (targetIndex >= 0) onPlayTracks(ordered, targetIndex, false)
                                             }
-                                            if (idx in ordered.indices) onPlayTracks(ordered, idx, false)
                                         }
                                     }
                                 },
