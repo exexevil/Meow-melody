@@ -55,13 +55,12 @@ object DevicePerformance {
 
         val fullPerformanceMode = mode == PerformanceMode.FULL_PERFORMANCE
         val effectiveTier = when (mode) {
+            // Legacy values remain readable for existing saved preferences.
             PerformanceMode.AUTO -> hwTier
             PerformanceMode.QUALITY -> DeviceTier.HIGH_END
-            // Preserve real hardware tier for memory/blur/scrolling budgets; the separate
-            // Full Performance flag raises animation and visualizer FPS ceilings below. 
             PerformanceMode.FULL_PERFORMANCE -> hwTier
             PerformanceMode.BALANCED -> DeviceTier.MID_RANGE
-            PerformanceMode.LOW_POWER -> DeviceTier.LOW_END
+            PerformanceMode.REDUCED_PERFORMANCE, PerformanceMode.LOW_POWER -> DeviceTier.LOW_END
         }
 
         val supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -77,7 +76,11 @@ object DevicePerformance {
                 diskCacheBytes = 100L * 1024L * 1024L,
                 visualizerTargetFps = if (fullPerformanceMode) 60 else 28,
                 crossfadeArtMs = 0,
-                label = if (fullPerformanceMode) "Full Performance" else "Low-Power Adaptive",
+                label = when (mode) {
+                    PerformanceMode.FULL_PERFORMANCE -> "Full Performance"
+                    PerformanceMode.BALANCED -> "Balanced"
+                    else -> "Reduced Performance"
+                },
                 fullPerformanceMode = fullPerformanceMode
             )
             DeviceTier.MID_RANGE -> PerformanceProfile(
@@ -105,7 +108,7 @@ object DevicePerformance {
                 diskCacheBytes = 160L * 1024L * 1024L,
                 visualizerTargetFps = if (fullPerformanceMode) 60 else 45,
                 crossfadeArtMs = if (fullPerformanceMode && isMemoryConstrained) 120 else 200,
-                label = if (fullPerformanceMode) "Full Performance" else "Full Quality",
+                label = if (fullPerformanceMode) "Full Performance" else "Balanced",
                 fullPerformanceMode = fullPerformanceMode
             )
         }
