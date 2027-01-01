@@ -10,7 +10,6 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import java.util.concurrent.ConcurrentHashMap
 import com.meowmelody.music.core.AppContainer
 import com.meowmelody.music.data.TrackEntity
 import com.meowmelody.music.data.TrackUserMetaEntity
@@ -77,7 +76,7 @@ class LibraryViewModel(
         var structuralMetaHash: Int = 0,
         var trackEntitiesById: Map<Long, TrackEntity> = emptyMap(),
         var metaById: Map<Long, TrackUserMetaEntity> = emptyMap(),
-        var trackMap: ConcurrentHashMap<Long, Track> = ConcurrentHashMap(),
+        var trackMap: MutableMap<Long, Track> = HashMap(),
         var catalogRevision: Long = 0L,
         var visibleTracks: List<Track> = emptyList(),
         var albums: List<Album> = emptyList(),
@@ -138,7 +137,7 @@ class LibraryViewModel(
             cache.trackEntitiesRef = trackEntities
             cache.structuralMetaHash = structuralMetaHash
             cache.trackEntitiesById = trackEntities.associateBy { it.id }
-            cache.trackMap = ConcurrentHashMap<Long, Track>(trackEntities.size * 2).apply {
+            cache.trackMap = HashMap<Long, Track>(trackEntities.size * 2).apply {
                 trackEntities.forEach { entity ->
                     put(entity.id, entity.toDomain(metaMap[entity.id]))
                 }
@@ -167,10 +166,13 @@ class LibraryViewModel(
             }
         }
 
+        // Publish one immutable-by-convention snapshot per revision. Never expose the
+        // mutable working map to Compose/playback readers: that could pair an older list
+        // with partially updated Track values during a metadata batch.
+        val trackMap = cache.trackMap.toMap()
         // Reuse cached domain objects. The list container is cheap to refresh, but
         // mapping every database row into a new Track object on each metadata update is not.
-        val allTracks = trackEntities.mapNotNull { entity -> cache.trackMap[entity.id] }
-        val trackMap = cache.trackMap
+        val allTracks = trackEntities.mapNotNull { entity -> trackMap[entity.id] }
 
         val visibleTracks = if (structuralChanged) {
             val visible = allTracks.filterNot { it.isHidden }
