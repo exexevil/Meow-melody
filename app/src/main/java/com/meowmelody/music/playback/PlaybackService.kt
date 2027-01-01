@@ -629,7 +629,7 @@ class PlaybackService : MediaLibraryService() {
                 val database = (application as MeowMelodyApp).container.database
                 val track = database.trackDao().getTrackById(trackId)
                     ?: return@runCatching DEFAULT_BASS_ANALYSIS_STRENGTH
-                bassProfileStore.readValid(trackId, track.dateModifiedSec)?.recommendedStrength
+                bassProfileStore.readValid(trackId, track.dateModifiedSec, track.sizeBytes)?.recommendedStrength
                     ?: DEFAULT_BASS_ANALYSIS_STRENGTH
             }.getOrDefault(DEFAULT_BASS_ANALYSIS_STRENGTH)
         }
@@ -1223,7 +1223,7 @@ class PlaybackService : MediaLibraryService() {
         const val NODE_RECENT = "meow_recent"
 
         const val MAX_CONSECUTIVE_ERRORS = 3
-        private const val DEFAULT_BASS_ANALYSIS_STRENGTH = 0.55f
+        private const val DEFAULT_BASS_ANALYSIS_STRENGTH = 0.30f
         private const val MAX_VOICE_SEARCH_RESULTS = 50
         private const val MAX_BROWSER_PAGE_SIZE = 100
         private const val QUEUE_POSITION_SNAPSHOT_INTERVAL_MS = 15_000L

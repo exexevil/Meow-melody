@@ -5,17 +5,17 @@ import kotlin.math.exp
 import kotlin.math.sqrt
 
 /**
- * Lightweight deterministic on-device classifier. It examines decoded PCM only while the
- * device is idle and stores a compact recommendation; it never runs in the playback callback.
+ * Lightweight deterministic on-device classifier.
+ *
+ * Analysis is performed by the idle worker on decoded PCM. Every channel is filtered
+ * independently, then its energy is averaged, so phase-inverted stereo bass cannot cancel
+ * during a mono downmix. Playback code only consumes the saved profile.
  */
 internal class BassQualityAnalyzer(sampleRate: Int) {
     val sampleRate: Int = sampleRate.coerceAtLeast(8_000)
 
-    private val low25 = OnePoleLowPass(this.sampleRate, 25.0)
-    private val low60 = OnePoleLowPass(this.sampleRate, 60.0)
-    private val low120 = OnePoleLowPass(this.sampleRate, 120.0)
-    private val low250 = OnePoleLowPass(this.sampleRate, 250.0)
-    private val low2200 = OnePoleLowPass(this.sampleRate, 2_200.0)
+    private val channels = Array(MAX_CHANNELS) { ChannelFilters(this.sampleRate) }
+    private val singleSampleFrame = FloatArray(1)
 
     private var sampleCount = 0L
     private var clippedSamples = 0L
@@ -23,7 +23,7 @@ internal class BassQualityAnalyzer(sampleRate: Int) {
     private var subEnergy = 0.0
     private var bassEnergy = 0.0
     private var lowMidEnergy = 0.0
-    private var midEnergy = 0.0
+    private var fullBandEnergy = 0.0
     private var bassPeak = 0.0
 
     private var blockSampleCount = 0
@@ -31,29 +31,58 @@ internal class BassQualityAnalyzer(sampleRate: Int) {
     private val blockRms = ArrayList<Double>(96)
 
     fun addSample(rawSample: Float) {
-        val input = if (rawSample.isFinite()) rawSample else 0f
-        if (abs(input) >= 0.995f) clippedSamples++
+        singleSampleFrame[0] = rawSample
+        addFrame(singleSampleFrame, 1)
+    }
 
-        val safeInput = input.coerceIn(-1.5f, 1.5f)
-        val below25 = low25.process(safeInput)
-        val below60 = low60.process(safeInput)
-        val below120 = low120.process(safeInput)
-        val below250 = low250.process(safeInput)
-        val below2200 = low2200.process(safeInput)
+    /**
+     * Adds one interleaved PCM frame without allocating per sample.
+     * Up to eight channels are analysed independently and power-averaged.
+     */
+    fun addFrame(frameSamples: FloatArray, channelCount: Int) {
+        val count = channelCount.coerceIn(1, minOf(MAX_CHANNELS, frameSamples.size))
+        val channelWeight = 1.0 / count
+        var frameSubEnergy = 0.0
+        var frameBassEnergy = 0.0
+        var frameLowMidEnergy = 0.0
+        var frameFullEnergy = 0.0
+        var frameBassPeak = 0.0
+        var frameBassSquared = 0.0
+        var frameClipped = false
 
-        val sub = below60 - below25
-        val bass = below120 - below60
-        val lowMid = below250 - below120
-        val mid = below2200 - below250
-        val bassBand = sub + bass + lowMid
+        for (channelIndex in 0 until count) {
+            val raw = frameSamples[channelIndex]
+            val input = if (raw.isFinite()) raw else 0f
+            if (abs(input) >= CLIPPING_THRESHOLD) frameClipped = true
 
-        subEnergy += sub.toDouble() * sub
-        bassEnergy += bass.toDouble() * bass
-        lowMidEnergy += lowMid.toDouble() * lowMid
-        midEnergy += mid.toDouble() * mid
-        bassPeak = maxOf(bassPeak, abs(bassBand.toDouble()))
+            val safeInput = input.coerceIn(-1.5f, 1.5f)
+            val filtered = channels[channelIndex]
+            val below25 = filtered.low25.process(safeInput)
+            val below60 = filtered.low60.process(safeInput)
+            val below120 = filtered.low120.process(safeInput)
+            val below250 = filtered.low250.process(safeInput)
 
-        blockBassEnergy += bassBand.toDouble() * bassBand
+            val sub = below60 - below25
+            val bass = below120 - below60
+            val lowMid = below250 - below120
+            val bassBand = sub + bass + lowMid
+
+            frameSubEnergy += sub.toDouble() * sub * channelWeight
+            frameBassEnergy += bass.toDouble() * bass * channelWeight
+            frameLowMidEnergy += lowMid.toDouble() * lowMid * channelWeight
+            frameFullEnergy += safeInput.toDouble() * safeInput * channelWeight
+            frameBassSquared += bassBand.toDouble() * bassBand * channelWeight
+            frameBassPeak = maxOf(frameBassPeak, abs(bassBand.toDouble()))
+        }
+
+        if (frameClipped) clippedSamples++
+        subEnergy += frameSubEnergy
+        bassEnergy += frameBassEnergy
+        lowMidEnergy += frameLowMidEnergy
+        fullBandEnergy += frameFullEnergy
+        bassPeak = maxOf(bassPeak, frameBassPeak)
+
+        blockBassEnergy += frameBassSquared
         blockSampleCount++
         sampleCount++
 
@@ -64,9 +93,23 @@ internal class BassQualityAnalyzer(sampleRate: Int) {
         }
     }
 
+    /**
+     * Clears filter memory between disjoint sampled regions, while retaining accumulated
+     * energy statistics. This prevents one region's final samples leaking into the next.
+     */
+    fun beginNextSegment() {
+        if (blockSampleCount > 0) {
+            blockRms.add(sqrt(blockBassEnergy / blockSampleCount))
+            blockSampleCount = 0
+            blockBassEnergy = 0.0
+        }
+        channels.forEach(ChannelFilters::reset)
+    }
+
     fun finish(
         trackId: Long,
         trackModifiedSec: Long,
+        trackSizeBytes: Long = 0L,
         analysedAtMs: Long = System.currentTimeMillis()
     ): BassAnalysisProfile? {
         if (sampleCount < sampleRate / 2L) return null
@@ -78,13 +121,14 @@ internal class BassQualityAnalyzer(sampleRate: Int) {
         val sub = subEnergy / sampleCount
         val bass = bassEnergy / sampleCount
         val lowMid = lowMidEnergy / sampleCount
-        val mid = midEnergy / sampleCount
         val bassTotal = sub + bass + lowMid
-        val total = bassTotal + mid
-        val bassRatio = if (total > 1e-12) (bassTotal / total).toFloat() else 0f
-        val subRatio = if (bassTotal > 1e-12) (sub / bassTotal).toFloat() else 0f
+        // Use broadband source power, including treble, so bright tracks are not
+        // mistakenly classified as bass-rich simply because high frequencies were omitted.
+        val total = fullBandEnergy / sampleCount
+        val bassRatio = if (total > ENERGY_EPSILON) (bassTotal / total).toFloat() else 0f
+        val subRatio = if (bassTotal > ENERGY_EPSILON) (sub / bassTotal).toFloat() else 0f
         val bassRms = sqrt(bassTotal.coerceAtLeast(0.0))
-        val crest = if (bassRms > 1e-9) (bassPeak / bassRms).toFloat() else 0f
+        val crest = if (bassRms > ENERGY_EPSILON) (bassPeak / bassRms).toFloat() else 0f
         val clippingRatio = (clippedSamples.toDouble() / sampleCount).toFloat().coerceIn(0f, 1f)
         val variation = coefficientOfVariation(blockRms)
 
@@ -105,7 +149,7 @@ internal class BassQualityAnalyzer(sampleRate: Int) {
             ).toInt().coerceIn(0, 100)
 
         var strength = when {
-            bassRatio < 0.018f -> 0.08f
+            bassRatio < 0.04f -> 0.08f
             clippingRatio >= 0.01f -> 0.08f
             qualityScore >= 78 -> 0.68f
             qualityScore >= 65 -> 0.56f
@@ -124,6 +168,7 @@ internal class BassQualityAnalyzer(sampleRate: Int) {
         return BassAnalysisProfile(
             trackId = trackId,
             trackModifiedSec = trackModifiedSec,
+            trackSizeBytes = trackSizeBytes,
             algorithmVersion = BassAnalysisProfile.CURRENT_ALGORITHM_VERSION,
             qualityScore = qualityScore,
             bassEnergyRatio = bassRatio,
@@ -140,12 +185,26 @@ internal class BassQualityAnalyzer(sampleRate: Int) {
     private fun coefficientOfVariation(values: List<Double>): Double {
         if (values.size < 2) return 0.0
         val mean = values.average()
-        if (mean <= 1e-9) return 0.0
+        if (mean <= ENERGY_EPSILON) return 0.0
         val variance = values.sumOf { value ->
             val delta = value - mean
             delta * delta
         } / values.size
         return sqrt(variance) / mean
+    }
+
+    private class ChannelFilters(sampleRate: Int) {
+        val low25 = OnePoleLowPass(sampleRate, 25.0)
+        val low60 = OnePoleLowPass(sampleRate, 60.0)
+        val low120 = OnePoleLowPass(sampleRate, 120.0)
+        val low250 = OnePoleLowPass(sampleRate, 250.0)
+
+        fun reset() {
+            low25.reset()
+            low60.reset()
+            low120.reset()
+            low250.reset()
+        }
     }
 
     private class OnePoleLowPass(sampleRate: Int, cutoffHz: Double) {
@@ -156,9 +215,16 @@ internal class BassQualityAnalyzer(sampleRate: Int) {
             state += alpha * (input - state)
             return state
         }
+
+        fun reset() {
+            state = 0f
+        }
     }
 
     private companion object {
+        const val MAX_CHANNELS = 8
         const val BLOCK_SIZE = 2_048
+        const val CLIPPING_THRESHOLD = 0.995f
+        const val ENERGY_EPSILON = 1e-12
     }
 }

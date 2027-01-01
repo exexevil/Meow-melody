@@ -40,27 +40,16 @@ class BassAnalysisWorker(
         }
 
         val database = AppDatabase.getInstance(applicationContext)
+        val trackDao = database.trackDao()
         val store = BassProfileStore(applicationContext)
-        val allTracks = withContext(Dispatchers.IO) { database.trackDao().getAllTracks() }
-        if (allTracks.isEmpty()) return Result.success()
 
-        val hiddenIds = withContext(Dispatchers.IO) {
-            database.trackDao().getAllUserMeta()
-                .asSequence()
-                .filter { it.isHidden }
-                .map { it.trackId }
-                .toHashSet()
-        }
-
-        val candidates = allTracks.filter { track ->
-            track.id > 0L &&
-                track.durationMs >= MIN_TRACK_DURATION_MS &&
-                track.id !in hiddenIds &&
-                (track.contentUri.startsWith("content://") || track.contentUri.startsWith("file://"))
-        }
-
+        // Page the visible library instead of loading every TrackEntity and metadata row into
+        // memory. This is important on low-RAM phones with large music libraries.
+        var offset = 0
         var processed = 0
-        for (track in candidates) {
+        var hasMorePages = true
+
+        while (hasMorePages && processed < MAX_TRACKS_PER_RUN) {
             if (!shouldContinue()) {
                 if (!isStopped && (BassAnalysisRuntimeGate.playbackActive || isAppVisible())) {
                     return Result.retry()
@@ -68,41 +57,71 @@ class BassAnalysisWorker(
                 throw CancellationException("Idle analysis stopped")
             }
 
-            val cached = withContext(Dispatchers.IO) {
-                store.readValid(track.id, track.dateModifiedSec)
+            val page = withContext(Dispatchers.IO) {
+                trackDao.getVisibleTracksPage(PAGE_SIZE, offset)
             }
-            if (cached != null) continue
+            hasMorePages = page.size == PAGE_SIZE
+            if (page.isEmpty()) break
+            offset += page.size
 
-            val profile = try {
-                withContext(Dispatchers.IO) {
-                    LocalAudioBassDecoder.analyze(applicationContext, track) {
-                        shouldContinue()
+            var pageHasUnprocessedRows = false
+            for ((pageIndex, track) in page.withIndex()) {
+                if (!shouldContinue()) {
+                    if (!isStopped && (BassAnalysisRuntimeGate.playbackActive || isAppVisible())) {
+                        return Result.retry()
                     }
-                } ?: BassAnalysisProfile.unavailable(track.id, track.dateModifiedSec)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                BassAnalysisProfile.unavailable(track.id, track.dateModifiedSec)
-            }
-
-            if (!shouldContinue()) {
-                if (!isStopped && (BassAnalysisRuntimeGate.playbackActive || isAppVisible())) {
-                    return Result.retry()
+                    throw CancellationException("Idle analysis stopped")
                 }
-                throw CancellationException("Idle analysis stopped before profile commit")
-            }
 
-            withContext(Dispatchers.IO) {
-                store.write(profile)
+                if (track.id <= 0L ||
+                    track.durationMs < MIN_TRACK_DURATION_MS ||
+                    (!track.contentUri.startsWith("content://") &&
+                        !track.contentUri.startsWith("file://"))
+                ) {
+                    continue
+                }
+
+                val cached = withContext(Dispatchers.IO) {
+                    store.readValid(track.id, track.dateModifiedSec, track.sizeBytes)
+                }
+                if (cached != null) continue
+
+                val profile = try {
+                    withContext(Dispatchers.IO) {
+                        LocalAudioBassDecoder.analyze(applicationContext, track) {
+                            shouldContinue()
+                        }
+                    } ?: BassAnalysisProfile.unavailable(track.id, track.dateModifiedSec, track.sizeBytes)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    BassAnalysisProfile.unavailable(track.id, track.dateModifiedSec, track.sizeBytes)
+                }
+
+                if (!shouldContinue()) {
+                    if (!isStopped && (BassAnalysisRuntimeGate.playbackActive || isAppVisible())) {
+                        return Result.retry()
+                    }
+                    throw CancellationException("Idle analysis stopped before profile commit")
+                }
+
+                withContext(Dispatchers.IO) {
+                    store.write(profile)
+                }
+                processed++
+                if (processed >= MAX_TRACKS_PER_RUN) {
+                    pageHasUnprocessedRows = pageIndex < page.lastIndex
+                    break
+                }
             }
-            processed++
-            if (processed >= MAX_TRACKS_PER_RUN) break
+            if (processed >= MAX_TRACKS_PER_RUN) {
+                hasMorePages = hasMorePages || pageHasUnprocessedRows
+                break
+            }
         }
 
-        val hasPendingProfiles = withContext(Dispatchers.IO) {
-            candidates.any { store.readValid(it.id, it.dateModifiedSec) == null }
-        }
-        if (hasPendingProfiles && processed > 0) {
+        // Continue if this batch stopped inside a page or there is another page.
+        if (processed >= MAX_TRACKS_PER_RUN && hasMorePages) {
             BassAnalysisScheduler.enqueueContinuation(applicationContext)
         }
 
@@ -140,6 +159,7 @@ class BassAnalysisWorker(
 
     private companion object {
         const val MAX_TRACKS_PER_RUN = 2
+        const val PAGE_SIZE = 64
         const val MIN_TRACK_DURATION_MS = 5_000L
     }
 }

@@ -22,7 +22,7 @@ class BassProfileStore(context: Context) {
         directory.mkdirs()
     }
 
-    fun readValid(trackId: Long, modifiedSec: Long): BassAnalysisProfile? {
+    fun readValid(trackId: Long, modifiedSec: Long, sizeBytes: Long): BassAnalysisProfile? {
         if (trackId <= 0L) return null
         val baseFile = File(directory, "$trackId.json")
         if (!baseFile.isFile) return null
@@ -33,6 +33,7 @@ class BassProfileStore(context: Context) {
             }.takeIf { profile ->
                 profile.trackId == trackId &&
                     profile.trackModifiedSec == modifiedSec &&
+                    profile.trackSizeBytes == sizeBytes &&
                     profile.algorithmVersion == BassAnalysisProfile.CURRENT_ALGORITHM_VERSION
             }
         }.getOrNull()

@@ -70,6 +70,28 @@ class DefaultSoundEnhancementProcessorTest {
     }
 
     @Test
+    fun cachedAnalysisStrengthControlsVirtualBassWithoutDisablingIt() {
+        val samples = sineWave(48_000, 55.0, 0.38f)
+        val strongProfile = renderFloat(
+            DefaultSoundEnhancementProcessor().apply {
+                setOutputTarget(AudioOutputTarget.SPEAKER)
+                setAnalysisStrength(0.68f)
+            }, samples
+        )
+        val conservativeProfile = renderFloat(
+            DefaultSoundEnhancementProcessor().apply {
+                setOutputTarget(AudioOutputTarget.SPEAKER)
+                setAnalysisStrength(0.08f)
+            }, samples
+        )
+
+        val strongHarmonic = amplitudeAt(strongProfile, 110.0, 48_000)
+        val conservativeHarmonic = amplitudeAt(conservativeProfile, 110.0, 48_000)
+        assertTrue(strongHarmonic > conservativeHarmonic)
+        assertTrue(conservativeHarmonic > 0.0005)
+    }
+
+    @Test
     fun highFrequencyOnlyInputDoesNotCreateSignificantBassHarmonics() {
         val samples = sineWave(48_000, 1_000.0, 0.30f)
         val output = renderFloat(DefaultSoundEnhancementProcessor(), samples)

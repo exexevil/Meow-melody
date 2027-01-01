@@ -19,7 +19,8 @@ internal object LocalAudioBassDecoder {
     private const val WINDOW_US = 8_000_000L
     private const val UNKNOWN_DURATION_WINDOW_US = 12_000_000L
     private const val CODEC_TIMEOUT_US = 10_000L
-    private const val MAX_EMPTY_OUTPUT_LOOPS = 60
+    private const val MAX_EMPTY_OUTPUT_LOOPS = 300
+    private const val MAX_STALLED_LOOPS = 600
 
     fun analyze(
         context: Context,
@@ -66,8 +67,9 @@ internal object LocalAudioBassDecoder {
             val segmentStarts = buildSegmentStarts(reportedDurationUs)
             var decodedAny = false
 
-            for (segmentStartUs in segmentStarts) {
+            for ((segmentIndex, segmentStartUs) in segmentStarts.withIndex()) {
                 ensureContinue(shouldContinue)
+                if (segmentIndex > 0) analyzer.beginNextSegment()
                 val segmentEndUs = if (reportedDurationUs > 0L) {
                     minOf(
                         segmentStartUs + if (reportedDurationUs <= WINDOW_US) {
@@ -98,7 +100,8 @@ internal object LocalAudioBassDecoder {
             if (!decodedAny) return null
             return analyzer.finish(
                 trackId = track.id,
-                trackModifiedSec = track.dateModifiedSec
+                trackModifiedSec = track.dateModifiedSec,
+                trackSizeBytes = track.sizeBytes
             )
         } finally {
             runCatching { extractor.release() }
@@ -126,6 +129,7 @@ internal object LocalAudioBassDecoder {
         var inputDone = false
         var outputDone = false
         var emptyOutputLoops = 0
+        var stalledLoops = 0
         var decodedSamples = 0L
         val bufferInfo = MediaCodec.BufferInfo()
 
@@ -136,10 +140,12 @@ internal object LocalAudioBassDecoder {
 
             while (!outputDone) {
                 ensureContinue(shouldContinue)
+                var madeProgress = false
 
                 if (!inputDone) {
                     val inputIndex = codec.dequeueInputBuffer(CODEC_TIMEOUT_US)
                     if (inputIndex >= 0) {
+                        madeProgress = true
                         val inputBuffer = codec.getInputBuffer(inputIndex)
                             ?: throw IllegalStateException("Decoder returned a null input buffer")
                         inputBuffer.clear()
@@ -176,6 +182,7 @@ internal object LocalAudioBassDecoder {
                 val outputIndex = codec.dequeueOutputBuffer(bufferInfo, CODEC_TIMEOUT_US)
                 when {
                     outputIndex >= 0 -> {
+                        madeProgress = true
                         emptyOutputLoops = 0
                         val outputFormat = codec.outputFormat
                         val outputBuffer = codec.getOutputBuffer(outputIndex)
@@ -210,6 +217,7 @@ internal object LocalAudioBassDecoder {
                     }
 
                     outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        madeProgress = true
                         // The next output buffer is decoded using the updated PCM format.
                     }
 
@@ -218,6 +226,15 @@ internal object LocalAudioBassDecoder {
                         if (emptyOutputLoops >= MAX_EMPTY_OUTPUT_LOOPS) {
                             outputDone = true
                         }
+                    }
+                }
+
+                if (madeProgress) {
+                    stalledLoops = 0
+                } else {
+                    stalledLoops++
+                    if (stalledLoops >= MAX_STALLED_LOOPS) {
+                        throw IllegalStateException("MediaCodec decoder stalled without buffer progress")
                     }
                 }
             }
@@ -238,22 +255,23 @@ internal object LocalAudioBassDecoder {
         fallbackChannels: Int,
         analyzer: BassQualityAnalyzer
     ): Long {
-        val channels = intOrDefault(
-            outputFormat,
-            MediaFormat.KEY_CHANNEL_COUNT,
-            fallbackChannels
-        ).coerceIn(1, 8)
         val encoding = intOrDefault(
             outputFormat,
             MediaFormat.KEY_PCM_ENCODING,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bytesPerSample = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
-            Float.SIZE_BYTES
-        } else {
-            Short.SIZE_BYTES
+        val bytesPerSample = when (encoding) {
+            AudioFormat.ENCODING_PCM_FLOAT -> Float.SIZE_BYTES
+            AudioFormat.ENCODING_PCM_16BIT -> Short.SIZE_BYTES
+            else -> return 0L
         }
-        val frameBytes = channels * bytesPerSample
+        val actualChannelCount = intOrDefault(
+            outputFormat,
+            MediaFormat.KEY_CHANNEL_COUNT,
+            fallbackChannels
+        ).coerceIn(1, 32)
+        val analyzedChannelCount = actualChannelCount.coerceAtMost(8)
+        val frameBytes = actualChannelCount * bytesPerSample
         if (frameBytes <= 0 || size < frameBytes) return 0L
 
         // Some OEM decoders may report a different output rate. The feature filters are
@@ -272,25 +290,26 @@ internal object LocalAudioBassDecoder {
         buffer.limit(safeEnd)
 
         val frameCount = (safeEnd - safeStart) / frameBytes
+        val frameSamples = FloatArray(analyzedChannelCount)
         repeat(frameCount) {
-            var mono = 0f
-            repeat(channels) {
+            repeat(actualChannelCount) { channel ->
                 val sample = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
                     buffer.float
                 } else {
                     buffer.short.toFloat() / 32768f
                 }
-                mono += sample
+                if (channel < analyzedChannelCount) {
+                    frameSamples[channel] = sample
+                }
             }
-            analyzer.addSample(mono / channels)
+            analyzer.addFrame(frameSamples, analyzedChannelCount)
         }
         return frameCount.toLong()
     }
 
     private fun intOrDefault(format: MediaFormat, key: String, fallback: Int): Int =
-        runCatching {
-            if (format.containsKey(key)) format.getInteger(key) else fallback
-        }.getOrDefault(fallback)
+        // Avoid MediaFormat.containsKey(), which is not present on every supported API level.
+        runCatching { format.getInteger(key) }.getOrDefault(fallback)
 
     private fun ensureContinue(shouldContinue: () -> Boolean) {
         if (!shouldContinue()) {

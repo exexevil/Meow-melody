@@ -12,7 +12,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -111,13 +110,14 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
         output.order(ByteOrder.LITTLE_ENDIAN)
         val channelCount = inputAudioFormat.channelCount
         val mix = eqBassMix
+        val analysis = analysisStrength
 
         when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_FLOAT -> {
                 val frames = remaining / (channelCount * Float.SIZE_BYTES)
                 repeat(frames) {
                     repeat(channelCount) { channel ->
-                        output.putFloat(channels[channel].process(inputBuffer.float, mix))
+                        output.putFloat(channels[channel].process(inputBuffer.float, mix, analysis))
                     }
                 }
             }
@@ -126,7 +126,7 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
                 repeat(frames) {
                     repeat(channelCount) { channel ->
                         val sample = inputBuffer.short.toFloat() / 32768f
-                        val processed = channels[channel].process(sample, mix).coerceIn(-1f, 1f)
+                        val processed = channels[channel].process(sample, mix, analysis).coerceIn(-1f, 1f)
                         output.putShort(
                             (processed * 32767f).roundToInt()
                                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
@@ -164,7 +164,7 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
             bassPowerEnvelope = 0f
         }
 
-        fun process(sample: Float, eqMix: Float): Float {
+        fun process(sample: Float, eqMix: Float, analysisMix: Float): Float {
             val input = if (sample.isFinite()) sample else 0f
             val bass = bassLowPass.process(bassHighPass.process(input))
             val bassPower = bass * bass
@@ -188,7 +188,7 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
             val bassRms = sqrt(bassPowerEnvelope.coerceAtLeast(0f))
             val contentGate = ((bassRms - 0.008f) / 0.055f).coerceIn(0f, 1f)
             val generated = (secondHarmonic * 0.34f + thirdHarmonic * 0.26f) *
-                contentGate * eqMix * analysisStrength
+                contentGate * eqMix * analysisMix
 
             // Bound the added signal relative to the analysed bass level. This keeps quiet
             // material quiet and prevents a strong bass passage from dominating the mix.

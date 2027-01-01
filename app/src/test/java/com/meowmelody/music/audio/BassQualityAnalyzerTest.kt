@@ -2,6 +2,7 @@ package com.meowmelody.music.audio
 
 import kotlin.math.PI
 import kotlin.math.sin
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +21,47 @@ class BassQualityAnalyzerTest {
 
         assertTrue(rich.qualityScore > poor.qualityScore)
         assertTrue(rich.recommendedStrength > poor.recommendedStrength)
+    }
+
+    @Test
+    fun brightTrebleHeavyTrackIsNotMisclassifiedAsBassRich() {
+        val bassRich = analyzeSignal { time ->
+            0.28f * sin(2.0 * PI * 55.0 * time) +
+                0.10f * sin(2.0 * PI * 110.0 * time) +
+                0.08f * sin(2.0 * PI * 900.0 * time)
+        }
+        val trebleHeavy = analyzeSignal { time ->
+            0.28f * sin(2.0 * PI * 55.0 * time) +
+                0.10f * sin(2.0 * PI * 110.0 * time) +
+                0.50f * sin(2.0 * PI * 8_000.0 * time)
+        }
+
+        assertTrue(bassRich.bassEnergyRatio > trebleHeavy.bassEnergyRatio)
+        assertTrue(bassRich.recommendedStrength > trebleHeavy.recommendedStrength)
+    }
+
+    @Test
+    fun phaseInvertedStereoBassDoesNotCancelDuringAnalysis() {
+        val sampleRate = 48_000
+        val analyzer = BassQualityAnalyzer(sampleRate)
+        val frame = FloatArray(2)
+        repeat(sampleRate * 3) { index ->
+            val time = index.toDouble() / sampleRate
+            val left = 0.34f * sin(2.0 * PI * 55.0 * time)
+            frame[0] = left
+            frame[1] = -left
+            analyzer.addFrame(frame, 2)
+        }
+
+        val profile = requireNotNull(
+            analyzer.finish(
+                trackId = 42L,
+                trackModifiedSec = 123L,
+                analysedAtMs = 1_000L
+            )
+        )
+        assertTrue(profile.bassEnergyRatio > 0.25f)
+        assertTrue(profile.recommendedStrength > 0.16f)
     }
 
     @Test
@@ -42,6 +84,22 @@ class BassQualityAnalyzerTest {
         }
 
         assertTrue(profile.recommendedStrength <= 0.16f)
+    }
+
+    @Test
+    fun segmentResetPreservesStatisticsButClearsFilterState() {
+        val analyzer = BassQualityAnalyzer(48_000)
+        repeat(48_000) { index ->
+            analyzer.addSample((0.3 * sin(2.0 * PI * 55.0 * index / 48_000.0)).toFloat())
+        }
+        analyzer.beginNextSegment()
+        repeat(48_000) { index ->
+            analyzer.addSample((0.3 * sin(2.0 * PI * 55.0 * index / 48_000.0)).toFloat())
+        }
+        val profile = requireNotNull(
+            analyzer.finish(trackId = 42L, trackModifiedSec = 123L)
+        )
+        assertEquals(2_000L, profile.sampledDurationMs)
     }
 
     private fun analyzeSignal(signal: (Double) -> Float): BassAnalysisProfile {
