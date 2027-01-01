@@ -10,6 +10,7 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import java.util.concurrent.ConcurrentHashMap
 import com.meowmelody.music.core.AppContainer
 import com.meowmelody.music.data.TrackEntity
 import com.meowmelody.music.data.TrackUserMetaEntity
@@ -75,7 +76,7 @@ class LibraryViewModel(
         var structuralMetaHash: Int = 0,
         var trackEntitiesById: Map<Long, TrackEntity> = emptyMap(),
         var metaById: Map<Long, TrackUserMetaEntity> = emptyMap(),
-        var trackMap: Map<Long, Track> = emptyMap(),
+        val trackMap: ConcurrentHashMap<Long, Track> = ConcurrentHashMap(),
         var catalogRevision: Long = 0L,
         var visibleTracks: List<Track> = emptyList(),
         var albums: List<Album> = emptyList(),
@@ -136,8 +137,10 @@ class LibraryViewModel(
             cache.trackEntitiesRef = trackEntities
             cache.structuralMetaHash = structuralMetaHash
             cache.trackEntitiesById = trackEntities.associateBy { it.id }
-            cache.trackMap = trackEntities.associate { entity ->
-                entity.id to entity.toDomain(metaMap[entity.id])
+            cache.trackMap = ConcurrentHashMap<Long, Track>(trackEntities.size * 2).apply {
+                trackEntities.forEach { entity ->
+                    put(entity.id, entity.toDomain(metaMap[entity.id]))
+                }
             }
             cache.metaById = metaMap
             cache.catalogRevision++
@@ -152,14 +155,12 @@ class LibraryViewModel(
                 if (trackId !in metaMap) changedMetaIds.add(trackId)
             }
             if (changedMetaIds.isNotEmpty()) {
-                val updatedTrackMap = HashMap(cache.trackMap)
                 for (trackId in changedMetaIds) {
                     val entity = cache.trackEntitiesById[trackId] ?: continue
-                    updatedTrackMap[trackId] = entity.toDomain(metaMap[trackId])
+                    // ConcurrentHashMap makes single-row replacements safe for Main-thread
+                    // playback lookups while this Flow collector runs on Dispatchers.Default.
+                    cache.trackMap[trackId] = entity.toDomain(metaMap[trackId])
                 }
-                // Publish an immutable snapshot: PlaybackController reads this map on Main
-                // while Room emissions are processed on Dispatchers.Default.
-                cache.trackMap = updatedTrackMap
                 cache.metaById = metaMap
                 cache.catalogRevision++
             }
