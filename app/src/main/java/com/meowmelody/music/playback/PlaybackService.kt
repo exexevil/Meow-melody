@@ -35,10 +35,12 @@ import com.google.common.util.concurrent.SettableFuture
 import com.meowmelody.music.MainActivity
 import com.meowmelody.music.MeowMelodyApp
 import com.meowmelody.music.audio.AudioVisualizerEngine
+import com.meowmelody.music.audio.DefaultSoundEnhancementProcessor
 import com.meowmelody.music.ai.SmartLocalSearchParser
 import com.meowmelody.music.data.TrackUserMetaEntity
 import com.meowmelody.music.data.toDomain
 import com.meowmelody.music.audio.BalanceAndMonoAudioProcessor
+import com.meowmelody.music.domain.AudioOutputTarget
 import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.domain.PlaybackPrefs
 import com.meowmelody.music.domain.PlaybackVolumeMath
@@ -84,6 +86,8 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var queueRepository: QueueRepository
     private val mainBalanceProcessor = BalanceAndMonoAudioProcessor()
     private val crossfadeBalanceProcessor = BalanceAndMonoAudioProcessor()
+    private val mainSoundEnhancementProcessor = DefaultSoundEnhancementProcessor()
+    private val crossfadeSoundEnhancementProcessor = DefaultSoundEnhancementProcessor()
     private var crossfadeDeckPlayer: ExoPlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private lateinit var sleepTimerManager: SleepTimerManager
@@ -134,7 +138,11 @@ class PlaybackService : MediaLibraryService() {
 
         player = ExoPlayer.Builder(
             this,
-            createAudioRenderersFactory(mainBalanceProcessor, visualizerEngine.mainBufferSink)
+            createAudioRenderersFactory(
+                mainBalanceProcessor,
+                mainSoundEnhancementProcessor,
+                visualizerEngine.mainBufferSink
+            )
         )
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(false)
@@ -462,6 +470,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun createAudioRenderersFactory(
         balanceProcessor: BalanceAndMonoAudioProcessor,
+        soundEnhancementProcessor: DefaultSoundEnhancementProcessor,
         sink: TeeAudioProcessor.AudioBufferSink
     ): DefaultRenderersFactory {
         return object : DefaultRenderersFactory(this) {
@@ -473,7 +482,7 @@ class PlaybackService : MediaLibraryService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(balanceProcessor, TeeAudioProcessor(sink)))
+                    .setAudioProcessors(arrayOf(balanceProcessor, soundEnhancementProcessor, TeeAudioProcessor(sink)))
                     .build()
             }
         }
@@ -598,7 +607,11 @@ class PlaybackService : MediaLibraryService() {
                 val nextItem = player.getMediaItemAt(nextIndex)
                 val deck = crossfadeDeckPlayer ?: ExoPlayer.Builder(
                     this@PlaybackService,
-                    createAudioRenderersFactory(crossfadeBalanceProcessor, visualizerEngine.crossfadeBufferSink)
+                    createAudioRenderersFactory(
+                        crossfadeBalanceProcessor,
+                        crossfadeSoundEnhancementProcessor,
+                        visualizerEngine.crossfadeBufferSink
+                    )
                 ).build().also {
                     crossfadeDeckPlayer = it
                     applyAudioOffloadPreference(visualizerRequestedActive)
@@ -774,6 +787,7 @@ class PlaybackService : MediaLibraryService() {
                         add(SessionCommand(CMD_FADE_PAUSE, Bundle.EMPTY))
                         add(SessionCommand(CMD_SET_VISUALIZER_ACTIVE, Bundle.EMPTY))
                         add(SessionCommand(CMD_SET_AUDIO_BALANCE, Bundle.EMPTY))
+                        add(SessionCommand(CMD_SET_DEFAULT_SOUND_ENHANCEMENT, Bundle.EMPTY))
                         add(SessionCommand(CMD_SET_PLAYBACK_VOLUME, Bundle.EMPTY))
                         add(SessionCommand(CMD_RESTORE_QUEUE, Bundle.EMPTY))
                     }
@@ -845,6 +859,16 @@ class PlaybackService : MediaLibraryService() {
                     val mono = args.getBoolean(EXTRA_MONO_AUDIO, currentPrefs.monoAudio)
                     mainBalanceProcessor.updateSettings(bal, mono)
                     crossfadeBalanceProcessor.updateSettings(bal, mono)
+                }
+                CMD_SET_DEFAULT_SOUND_ENHANCEMENT -> {
+                    val enabled = args.getBoolean(EXTRA_DEFAULT_SOUND_ENHANCEMENT_ENABLED, true)
+                    val outputName = args.getString(EXTRA_DEFAULT_SOUND_ENHANCEMENT_OUTPUT)
+                    val output = runCatching { AudioOutputTarget.valueOf(outputName.orEmpty()) }
+                        .getOrDefault(AudioOutputTarget.SPEAKER)
+                    mainSoundEnhancementProcessor.setProcessingEnabled(enabled)
+                    crossfadeSoundEnhancementProcessor.setProcessingEnabled(enabled)
+                    mainSoundEnhancementProcessor.setOutputTarget(output)
+                    crossfadeSoundEnhancementProcessor.setOutputTarget(output)
                 }
                 CMD_SET_PLAYBACK_VOLUME -> {
                     baseUserVolume = PlaybackVolumeMath.clamp(
@@ -1146,6 +1170,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_FADE_PAUSE = "com.meowmelody.music.CMD_FADE_PAUSE"
         const val CMD_SET_VISUALIZER_ACTIVE = "com.meowmelody.music.CMD_SET_VISUALIZER_ACTIVE"
         const val CMD_SET_AUDIO_BALANCE = "com.meowmelody.music.CMD_SET_AUDIO_BALANCE"
+        const val CMD_SET_DEFAULT_SOUND_ENHANCEMENT = "com.meowmelody.music.CMD_SET_DEFAULT_SOUND_ENHANCEMENT"
         const val CMD_SET_PLAYBACK_VOLUME = "com.meowmelody.music.CMD_SET_PLAYBACK_VOLUME"
         const val CMD_RESTORE_QUEUE = "com.meowmelody.music.CMD_RESTORE_QUEUE"
 
@@ -1155,6 +1180,8 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_VISUALIZER_ACTIVE = "visualizer_active"
         const val EXTRA_STEREO_BALANCE = "stereo_balance"
         const val EXTRA_MONO_AUDIO = "mono_audio"
+        const val EXTRA_DEFAULT_SOUND_ENHANCEMENT_ENABLED = "default_sound_enhancement_enabled"
+        const val EXTRA_DEFAULT_SOUND_ENHANCEMENT_OUTPUT = "default_sound_enhancement_output"
         const val EXTRA_PLAYBACK_VOLUME = "playback_volume"
         const val EXTRA_QUEUE_ID = "queue_id"
         const val EXTRA_AUTO_PLAY = "auto_play"

@@ -285,10 +285,14 @@ private fun MeowMelodyRootApp(
         container.playbackController.updateTrackCatalog(library.allTracks)
     }
 
-    // Apply persisted EQ profile once attached
-    LaunchedEffect(activeEqProfile, audioHwState.attachedSessionId) {
+    // Keep exactly one tonal-processing path active: app EQ or hidden default enhancement.
+    LaunchedEffect(activeEqProfile, audioHwState.attachedSessionId, audioHwState.currentOutput) {
         if (audioHwState.attachedSessionId > 0) {
             container.audioEffectsManager.applyProfile(activeEqProfile)
+            container.playbackController.setDefaultSoundEnhancement(
+                enabled = !activeEqProfile.enabled,
+                outputTarget = audioHwState.currentOutput
+            )
         }
     }
 

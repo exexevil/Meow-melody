@@ -15,6 +15,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.audio.VisualizerConsumer
+import com.meowmelody.music.domain.AudioOutputTarget
 import com.meowmelody.music.domain.NamedQueue
 import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.domain.PlaybackMetadataState
@@ -600,6 +601,19 @@ class PlaybackController(
         val clamped = speed.coerceIn(0.5f, 2.0f)
         controller?.playbackParameters = PlaybackParameters(clamped, if (preservePitch) 1.0f else clamped)
         syncMetadataAndProgress()
+    }
+
+    fun setDefaultSoundEnhancement(enabled: Boolean, outputTarget: AudioOutputTarget) {
+        ensureConnectedAndRun("defaultSoundEnhancement") { player ->
+            val args = Bundle().apply {
+                putBoolean(PlaybackService.EXTRA_DEFAULT_SOUND_ENHANCEMENT_ENABLED, enabled)
+                putString(PlaybackService.EXTRA_DEFAULT_SOUND_ENHANCEMENT_OUTPUT, outputTarget.name)
+            }
+            player.sendCustomCommand(
+                SessionCommand(PlaybackService.CMD_SET_DEFAULT_SOUND_ENHANCEMENT, Bundle.EMPTY),
+                args
+            )
+        }
     }
 
     fun setBalanceAndMono(balance: Float, monoAudio: Boolean) {
