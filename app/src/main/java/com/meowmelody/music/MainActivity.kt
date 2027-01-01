@@ -1305,7 +1305,13 @@ private fun MeowMelodyRootApp(
                 reducedMotion = customization.animationSettings.reducedMotion ||
                     customization.globalBackground.reducedMotion,
                 onConsumerDemandChanged = { active ->
-                    container.playbackController.setAppParticlesConsumerActive(active)
+                    // A decorative visualization must never take down the music UI if the
+                    // optional analyzer/service demand cannot be changed on this device.
+                    runCatching {
+                        container.playbackController.setAppParticlesConsumerActive(active)
+                    }.onFailure { error ->
+                        Log.w("MeowMelodyParticles", "Audio-reactive particle consumer unavailable", error)
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
