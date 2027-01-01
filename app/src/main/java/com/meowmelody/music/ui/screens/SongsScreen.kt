@@ -145,7 +145,7 @@ fun SongsScreen(
     val alphabetJumpMap = sortResult.alphabetJumpMap
 
     // Restore the stable track ID in O(1) using the lookup built on Dispatchers.Default.
-    LaunchedEffect(sortOrder, sortResult.indexByTrackId) {
+    LaunchedEffect(sortOrder, sortResult.indexByTrackId, pagedItems.itemCount) {
         val anchor = savedScrollTrackId ?: return@LaunchedEffect
         val targetIdx = sortResult.indexByTrackId[anchor] ?: return@LaunchedEffect
         if (targetIdx < pagedItems.itemCount) listState.scrollToItem(targetIdx)
@@ -153,12 +153,12 @@ fun SongsScreen(
 
     // Persist the stable track ID at the first visible absolute paging position.
     LaunchedEffect(listState, pagedItems) {
-        snapshotFlow { listState.firstVisibleItemIndex }
+        snapshotFlow { listState.firstVisibleItemIndex to pagedItems.itemCount }
             .distinctUntilChanged()
-            .collect { firstIdx ->
+            .collect { (firstIdx, itemCount) ->
                 // Paging may emit the initial scroll index before its first page is loaded.
-                // Never call peek() outside the currently available item range.
-                if (firstIdx in 0 until pagedItems.itemCount) {
+                // Re-evaluate when itemCount changes and never peek outside the loaded range.
+                if (firstIdx in 0 until itemCount) {
                     pagedItems.peek(firstIdx)?.id?.let(onSaveScrollTrackId)
                 }
             }
