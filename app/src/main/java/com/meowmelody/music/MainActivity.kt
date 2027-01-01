@@ -129,6 +129,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
 
+    private companion object {
+        const val TAG = "MainActivity"
+    }
+
     private var pendingExternalAudioUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,22 +146,21 @@ class MainActivity : ComponentActivity() {
 
         val container = (application as MeowMelodyApp).container
         container.cloudAccount.handleDeepLink(intent)
-        // Cloud account refresh and WorkManager scheduling are optional startup work.
-        // Wait until the first frame so network/auth setup cannot delay the player UI.
-        lifecycleScope.launch {
-            withFrameNanos { }
-            try {
-                withContext(Dispatchers.IO) {
+        // Post optional cloud/account work after the first frame callback. Do not use
+        // Compose's withFrameNanos from lifecycleScope: it has no Compose frame clock.
+        window.decorView.postOnAnimation {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
                     container.cloudAccount.refresh()
                     if (container.cloudAccount.state.value.email != null) {
-                        runCatching { CloudSyncScheduler.schedule(this@MainActivity) }
+                        runCatching { CloudSyncScheduler.schedule(applicationContext) }
                             .onFailure { Log.w(TAG, "Unable to schedule optional cloud sync", it) }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TAG, "Optional cloud account refresh failed; offline playback remains available", error)
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w(TAG, "Optional cloud account refresh failed; offline playback remains available", error)
             }
         }
         var isCustomizationReady by mutableStateOf(false)
@@ -241,7 +244,6 @@ private fun MeowMelodyRootApp(
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
     val cloudAccount by container.cloudAccount.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { container.cloudAccount.refresh() }
 
 
     val audioPermission = remember {
