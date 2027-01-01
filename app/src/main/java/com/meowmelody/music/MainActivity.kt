@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
 import com.meowmelody.music.core.AppContainer
+import com.meowmelody.music.audio.AudioEffectsHardwareState
 import com.meowmelody.music.audio.BassAnalysisScheduler
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.MeowMelodyTheme
@@ -120,7 +121,6 @@ import com.meowmelody.music.ui.screens.SettingsScreen
 import com.meowmelody.music.ui.screens.SongsScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -226,22 +226,6 @@ private fun MeowMelodyRootApp(
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
 
-    // Frame-clock APIs are only valid in a Compose coroutine. Activity.lifecycleScope
-    // has no Recomposer frame clock and calling withFrameNanos there crashes cold startup.
-    // Run optional WorkManager scheduling after the first composed frame and keep failures non-fatal.
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        try {
-            withContext(Dispatchers.IO) {
-                BassAnalysisScheduler.ensureScheduled(context.applicationContext)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w("MeowMelodyMain", "Idle bass analysis scheduling skipped", error)
-        }
-    }
-
     val audioPermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_AUDIO
@@ -279,9 +263,39 @@ private fun MeowMelodyRootApp(
     val songSort by container.preferences.songSortFlow.collectAsStateWithLifecycle(initialValue = SortOrder())
     val scanState by container.scanner.scanState.collectAsStateWithLifecycle()
 
+    // Optional bass analysis is scheduled only after audio permission and a real cached
+    // library are available. WorkManager therefore initializes on demand, not on every launch.
+    val shouldScheduleBassAnalysis = hasAudioPermission &&
+        library.isLoaded && library.visibleTracks.isNotEmpty()
+    LaunchedEffect(shouldScheduleBassAnalysis) {
+        if (!shouldScheduleBassAnalysis) return@LaunchedEffect
+        withFrameNanos { }
+        try {
+            withContext(Dispatchers.IO) {
+                BassAnalysisScheduler.ensureScheduled(context.applicationContext)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("MeowMelodyMain", "Idle bass analysis scheduling skipped", error)
+        }
+    }
+
     // Collect ONLY low-frequency metadata at root; high-frequency progress stays inside FloatingMusicButtonProgressRing & NowPlayingScreen.
     val playbackMeta by container.playbackController.metadataState.collectAsStateWithLifecycle()
-    val audioHwState by container.audioEffectsManager.hardwareState.collectAsStateWithLifecycle()
+
+    // Discover audio hardware only when EQ is opened or a real playback session exists.
+    // PlaybackService still attaches effects on session creation; ordinary launches avoid
+    // constructing AudioEffectsManager and making its device-query IPCs.
+    var showEqualizer by remember { mutableStateOf(false) }
+    var audioHwState by remember { mutableStateOf(AudioEffectsHardwareState()) }
+    LaunchedEffect(showEqualizer, playbackMeta.audioSessionId) {
+        if (showEqualizer || playbackMeta.audioSessionId > 0) {
+            container.audioEffectsManager.hardwareState.collect { audioHwState = it }
+        } else {
+            audioHwState = AudioEffectsHardwareState()
+        }
+    }
 
     // Keep the shared PCM engine's frame budget in sync even when the Now Playing sheet is closed.
     val visualizerSettings = customization.playerSettings.visualizer
@@ -361,7 +375,7 @@ private fun MeowMelodyRootApp(
     // so cached Room data renders immediately without MediaStore binder contention.
     LaunchedEffect(hasAudioPermission) {
         if (hasAudioPermission) {
-            delay(StartupLogic.POST_FRAME_SYNC_DELAY_MS)
+            withFrameNanos { }
             container.scanner.registerObserver()
             libraryViewModel.syncIfNeeded()
         }
@@ -418,7 +432,6 @@ private fun MeowMelodyRootApp(
     var showNowPlaying by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var showNavEditor by remember { mutableStateOf(false) }
-    var showEqualizer by remember { mutableStateOf(false) }
     var trackForPlaylist by remember { mutableStateOf<List<Track>?>(null) }
     var trackForMetadata by remember { mutableStateOf<Track?>(null) }
     var pendingExportPlaylist by remember { mutableStateOf<Pair<Playlist, List<Track>>?>(null) }

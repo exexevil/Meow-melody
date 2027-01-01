@@ -17,7 +17,6 @@ enum class LibraryEmptyStateMode {
 object StartupLogic {
 
     const val INITIAL_HYDRATION_TIMEOUT_MS = 180L
-    const val POST_FRAME_SYNC_DELAY_MS = 120L
 
     fun resolveLibraryEmptyState(
         hasAudioPermission: Boolean,

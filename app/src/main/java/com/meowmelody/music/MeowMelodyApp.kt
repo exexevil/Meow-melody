@@ -2,6 +2,7 @@ package com.meowmelody.music
 
 import android.app.Application
 import android.graphics.Bitmap
+import androidx.work.Configuration
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -10,7 +11,10 @@ import com.meowmelody.music.core.AppContainer
 import com.meowmelody.music.core.DevicePerformance
 import com.meowmelody.music.domain.PerformanceMode
 
-class MeowMelodyApp : Application(), ImageLoaderFactory {
+class MeowMelodyApp : Application(), ImageLoaderFactory, Configuration.Provider {
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
+
     private val containerDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { AppContainer(this) }
     val container: AppContainer
         get() = containerDelegate.value
