@@ -299,13 +299,34 @@ private fun MeowMelodyRootApp(
         container.playbackController.updateTrackCatalog(library.allTracks)
     }
 
-    // Keep exactly one tonal-processing path active: app EQ or hidden default enhancement.
-    LaunchedEffect(activeEqProfile, audioHwState.attachedSessionId, audioHwState.currentOutput) {
+    // Keep the selected EQ active alongside speaker-only virtual bass. When the EQ
+    // already boosts low frequencies, reduce the virtual-bass wet mix to avoid blind stacking.
+    val eqBassMix = remember(activeEqProfile) {
+        if (!activeEqProfile.enabled) {
+            1f
+        } else {
+            val lowBandBoost = (activeEqProfile.bandLevelsMb.firstOrNull() ?: 0)
+                .coerceAtLeast(0)
+                .coerceAtMost(1_500) / 1_500f
+            val hardwareBassBoost = activeEqProfile.bassBoostStrength
+                .coerceIn(0, 1_000) / 1_000f
+            (1f - maxOf(lowBandBoost * 0.20f, hardwareBassBoost * 0.45f))
+                .coerceIn(0.55f, 1f)
+        }
+    }
+
+    LaunchedEffect(
+        activeEqProfile,
+        audioHwState.attachedSessionId,
+        audioHwState.currentOutput,
+        eqBassMix
+    ) {
         if (audioHwState.attachedSessionId > 0) {
             container.audioEffectsManager.applyProfile(activeEqProfile)
             container.playbackController.setDefaultSoundEnhancement(
-                enabled = !activeEqProfile.enabled,
-                outputTarget = audioHwState.currentOutput
+                enabled = true,
+                outputTarget = audioHwState.currentOutput,
+                eqBassMix = eqBassMix
             )
         }
     }

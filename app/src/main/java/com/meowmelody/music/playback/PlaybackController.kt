@@ -596,11 +596,16 @@ class PlaybackController(
         syncMetadataAndProgress()
     }
 
-    fun setDefaultSoundEnhancement(enabled: Boolean, outputTarget: AudioOutputTarget) {
+    fun setDefaultSoundEnhancement(
+        enabled: Boolean,
+        outputTarget: AudioOutputTarget,
+        eqBassMix: Float = 1f
+    ) {
         ensureConnectedAndRun("defaultSoundEnhancement") { player ->
             val args = Bundle().apply {
                 putBoolean(PlaybackService.EXTRA_DEFAULT_SOUND_ENHANCEMENT_ENABLED, enabled)
                 putString(PlaybackService.EXTRA_DEFAULT_SOUND_ENHANCEMENT_OUTPUT, outputTarget.name)
+                putFloat(PlaybackService.EXTRA_DEFAULT_SOUND_ENHANCEMENT_EQ_BASS_MIX, eqBassMix.coerceIn(0.55f, 1f))
             }
             player.sendCustomCommand(
                 SessionCommand(PlaybackService.CMD_SET_DEFAULT_SOUND_ENHANCEMENT, Bundle.EMPTY),

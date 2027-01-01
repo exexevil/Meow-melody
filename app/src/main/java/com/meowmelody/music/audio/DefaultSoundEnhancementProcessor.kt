@@ -18,17 +18,22 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Subtle default tonal finishing for Meow Melody's normal playback mode.
+ * Conservative speaker-only psychoacoustic bass enhancement.
  *
- * The processor is bypassed whenever the app EQ is enabled, preventing stacked EQ.
- * Speaker-only virtual bass is intentionally restrained; headphone routes use tonal
- * correction only. The final guard is sample-peak protection, not a true-peak limiter.
+ * The original programme remains the dry signal. A low-frequency analysis branch creates
+ * very low-level, band-limited second/third-harmonic content and mixes it back in. This
+ * improves bass perception on small speakers without applying a fixed tonal EQ to every route.
+ *
+ * The app EQ remains independent and may stay enabled at the same time. EQ bass boost is
+ * reflected in [eqBassMix] so the virtual-bass layer backs off instead of stacking blindly.
+ * The final guard is a sample-peak soft guard, not a true-peak limiter.
  */
 @OptIn(UnstableApi::class)
 class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
 
     @Volatile private var enabled = true
     @Volatile private var outputTarget = AudioOutputTarget.SPEAKER
+    @Volatile private var eqBassMix = 1f
     @Volatile private var revision = 0
 
     private var appliedRevision = -1
@@ -44,6 +49,18 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
     fun setOutputTarget(value: AudioOutputTarget) {
         if (outputTarget != value) {
             outputTarget = value
+            revision++
+        }
+    }
+
+    /**
+     * Reduces the virtual-bass contribution when the active app EQ already boosts bass.
+     * 1f means no EQ-related reduction; the value is intentionally bounded by the caller.
+     */
+    fun setEqBassMix(value: Float) {
+        val safe = if (value.isFinite()) value.coerceIn(0.55f, 1f) else 1f
+        if (abs(eqBassMix - safe) > 0.0001f) {
+            eqBassMix = safe
             revision++
         }
     }
@@ -67,7 +84,9 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
         if (remaining == 0) return
         val output = replaceOutputBuffer(remaining)
 
-        if (!enabled || channels.isEmpty()) {
+        // Headphones and external outputs retain their unmodified PCM here. Their own EQ
+        // profile, if enabled, is still handled by AudioEffectsManager on the audio session.
+        if (!enabled || outputTarget != AudioOutputTarget.SPEAKER || channels.isEmpty()) {
             output.put(inputBuffer)
             output.flip()
             return
@@ -81,14 +100,14 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
         inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
         output.order(ByteOrder.LITTLE_ENDIAN)
         val channelCount = inputAudioFormat.channelCount
-        val speakerRoute = outputTarget == AudioOutputTarget.SPEAKER
+        val mix = eqBassMix
 
         when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_FLOAT -> {
                 val frames = remaining / (channelCount * Float.SIZE_BYTES)
                 repeat(frames) {
                     repeat(channelCount) { channel ->
-                        output.putFloat(channels[channel].process(inputBuffer.float, speakerRoute))
+                        output.putFloat(channels[channel].process(inputBuffer.float, mix))
                     }
                 }
             }
@@ -97,8 +116,7 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
                 repeat(frames) {
                     repeat(channelCount) { channel ->
                         val sample = inputBuffer.short.toFloat() / 32768f
-                        val processed = channels[channel].process(sample, speakerRoute)
-                            .coerceIn(-1f, 1f)
+                        val processed = channels[channel].process(sample, mix).coerceIn(-1f, 1f)
                         output.putShort(
                             (processed * 32767f).roundToInt()
                                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
@@ -113,40 +131,67 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
     }
 
     private class ChannelState(sampleRate: Int) {
-        private val lowShelf = Biquad.lowShelf(sampleRate, 92.0, 1.25)
-        private val lowMid = Biquad.peaking(sampleRate, 230.0, 0.85, -0.55)
-        private val presence = Biquad.peaking(sampleRate, 2_800.0, 0.90, 0.35)
-        private val subBand = Biquad.lowPass(sampleRate, 78.0, 0.707)
-        private var bassEnvelope = 0f
+        private val bassHighPass = Biquad.highPass(sampleRate, 28.0, 0.707)
+        private val bassLowPass = Biquad.lowPass(sampleRate, 105.0, 0.707)
+
+        // Keep generated harmonics in a restrained audible band; reject DC and sub-bass residue.
+        private val secondHighPass = Biquad.highPass(sampleRate, 48.0, 0.707)
+        private val secondLowPass = Biquad.lowPass(sampleRate, 230.0, 0.707)
+        private val thirdHighPass = Biquad.highPass(sampleRate, 78.0, 0.707)
+        private val thirdLowPass = Biquad.lowPass(sampleRate, 300.0, 0.707)
+
+        private val envelopeAttack = (1.0 - exp(-1.0 / (sampleRate * 0.004))).toFloat()
+        private val envelopeRelease = (1.0 - exp(-1.0 / (sampleRate * 0.080))).toFloat()
+        private var bassPowerEnvelope = 0f
 
         fun reset() {
-            lowShelf.reset()
-            lowMid.reset()
-            presence.reset()
-            subBand.reset()
-            bassEnvelope = 0f
+            bassHighPass.reset()
+            bassLowPass.reset()
+            secondHighPass.reset()
+            secondLowPass.reset()
+            thirdHighPass.reset()
+            thirdLowPass.reset()
+            bassPowerEnvelope = 0f
         }
 
-        fun process(sample: Float, virtualBass: Boolean): Float {
+        fun process(sample: Float, eqMix: Float): Float {
             val input = if (sample.isFinite()) sample else 0f
-            var output = presence.process(lowMid.process(lowShelf.process(input)))
-
-            if (virtualBass) {
-                val sub = subBand.process(input)
-                val magnitude = abs(sub)
-                val smoothing = if (magnitude > bassEnvelope) 0.010f else 0.0018f
-                bassEnvelope += (magnitude - bassEnvelope) * smoothing
-                val adaptiveWeight = (0.95f - bassEnvelope * 1.25f).coerceIn(0.30f, 0.95f)
-                output += sub * magnitude * (0.14f * adaptiveWeight)
+            val bass = bassLowPass.process(bassHighPass.process(input))
+            val bassPower = bass * bass
+            val envelopeCoefficient = if (bassPower > bassPowerEnvelope) {
+                envelopeAttack
+            } else {
+                envelopeRelease
             }
-            return softPeakGuard(output)
+            bassPowerEnvelope += (bassPower - bassPowerEnvelope) * envelopeCoefficient
+
+            // Squared low-band content supplies a phase-coherent octave component. Removing
+            // its running mean prevents DC from being mixed into the programme.
+            val secondRaw = bassPower - bassPowerEnvelope
+            val secondHarmonic = secondLowPass.process(secondHighPass.process(secondRaw))
+
+            // For a sinusoidal component, this cubic residual suppresses most of its
+            // fundamental term and leaves a restrained third-harmonic component.
+            val thirdRaw = bass * bassPower - (1.5f * bassPowerEnvelope * bass)
+            val thirdHarmonic = thirdLowPass.process(thirdHighPass.process(thirdRaw))
+
+            val bassRms = sqrt(bassPowerEnvelope.coerceAtLeast(0f))
+            val contentGate = ((bassRms - 0.008f) / 0.055f).coerceIn(0f, 1f)
+            val generated = (secondHarmonic * 0.34f + thirdHarmonic * 0.26f) *
+                contentGate * eqMix
+
+            // Bound the added signal relative to the analysed bass level. This keeps quiet
+            // material quiet and prevents a strong bass passage from dominating the mix.
+            val harmonicLimit = bassRms * 0.18f
+            val harmonic = generated.coerceIn(-harmonicLimit, harmonicLimit)
+            return samplePeakSoftGuard(input + harmonic)
         }
 
-        private fun softPeakGuard(sample: Float): Float {
+        private fun samplePeakSoftGuard(sample: Float): Float {
             val magnitude = abs(sample)
-            if (magnitude <= 0.94f) return sample
-            val normalizedOver = ((magnitude - 0.94f) / 0.18f).coerceAtLeast(0f)
-            val limited = 0.94f + 0.06f * (1f - exp(-normalizedOver))
+            if (magnitude <= 0.96f) return sample
+            val normalizedOver = ((magnitude - 0.96f) / 0.08f).coerceAtLeast(0f)
+            val limited = 0.96f + 0.04f * (1f - exp(-normalizedOver))
             return if (sample < 0f) -limited else limited
         }
     }
@@ -174,35 +219,6 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
         }
 
         companion object {
-            fun lowShelf(sampleRate: Int, frequency: Double, gainDb: Double): Biquad {
-                val f = frequency.coerceAtMost(sampleRate * 0.40)
-                val a = 10.0.pow(gainDb / 40.0)
-                val w = 2.0 * PI * f / sampleRate
-                val c = cos(w); val s = sin(w)
-                val slope = 0.85
-                val alpha = s / 2.0 * sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
-                val beta = 2.0 * sqrt(a) * alpha
-                val b0 = a * ((a + 1.0) - (a - 1.0) * c + beta)
-                val b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * c)
-                val b2 = a * ((a + 1.0) - (a - 1.0) * c - beta)
-                val a0 = (a + 1.0) + (a - 1.0) * c + beta
-                val a1 = -2.0 * ((a - 1.0) + (a + 1.0) * c)
-                val a2 = (a + 1.0) + (a - 1.0) * c - beta
-                return normalized(b0, b1, b2, a0, a1, a2)
-            }
-
-            fun peaking(sampleRate: Int, frequency: Double, q: Double, gainDb: Double): Biquad {
-                val f = frequency.coerceAtMost(sampleRate * 0.40)
-                val a = 10.0.pow(gainDb / 40.0)
-                val w = 2.0 * PI * f / sampleRate
-                val alpha = sin(w) / (2.0 * q.coerceAtLeast(0.1))
-                val c = cos(w)
-                return normalized(
-                    1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a,
-                    1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a
-                )
-            }
-
             fun lowPass(sampleRate: Int, frequency: Double, q: Double): Biquad {
                 val f = frequency.coerceAtMost(sampleRate * 0.40)
                 val w = 2.0 * PI * f / sampleRate
@@ -210,6 +226,17 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
                 val alpha = sin(w) / (2.0 * q.coerceAtLeast(0.1))
                 return normalized(
                     (1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0,
+                    1.0 + alpha, -2.0 * c, 1.0 - alpha
+                )
+            }
+
+            fun highPass(sampleRate: Int, frequency: Double, q: Double): Biquad {
+                val f = frequency.coerceAtMost(sampleRate * 0.40)
+                val w = 2.0 * PI * f / sampleRate
+                val c = cos(w)
+                val alpha = sin(w) / (2.0 * q.coerceAtLeast(0.1))
+                return normalized(
+                    (1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0,
                     1.0 + alpha, -2.0 * c, 1.0 - alpha
                 )
             }
@@ -223,5 +250,4 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
             )
         }
     }
-
 }

@@ -865,10 +865,14 @@ class PlaybackService : MediaLibraryService() {
                     val outputName = args.getString(EXTRA_DEFAULT_SOUND_ENHANCEMENT_OUTPUT)
                     val output = runCatching { AudioOutputTarget.valueOf(outputName.orEmpty()) }
                         .getOrDefault(AudioOutputTarget.SPEAKER)
+                    val eqBassMix = args.getFloat(EXTRA_DEFAULT_SOUND_ENHANCEMENT_EQ_BASS_MIX, 1f)
+                        .coerceIn(0.55f, 1f)
                     mainSoundEnhancementProcessor.setProcessingEnabled(enabled)
                     crossfadeSoundEnhancementProcessor.setProcessingEnabled(enabled)
                     mainSoundEnhancementProcessor.setOutputTarget(output)
                     crossfadeSoundEnhancementProcessor.setOutputTarget(output)
+                    mainSoundEnhancementProcessor.setEqBassMix(eqBassMix)
+                    crossfadeSoundEnhancementProcessor.setEqBassMix(eqBassMix)
                 }
                 CMD_SET_PLAYBACK_VOLUME -> {
                     baseUserVolume = PlaybackVolumeMath.clamp(
@@ -1182,6 +1186,7 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_MONO_AUDIO = "mono_audio"
         const val EXTRA_DEFAULT_SOUND_ENHANCEMENT_ENABLED = "default_sound_enhancement_enabled"
         const val EXTRA_DEFAULT_SOUND_ENHANCEMENT_OUTPUT = "default_sound_enhancement_output"
+        const val EXTRA_DEFAULT_SOUND_ENHANCEMENT_EQ_BASS_MIX = "default_sound_enhancement_eq_bass_mix"
         const val EXTRA_PLAYBACK_VOLUME = "playback_volume"
         const val EXTRA_QUEUE_ID = "queue_id"
         const val EXTRA_AUTO_PLAY = "auto_play"

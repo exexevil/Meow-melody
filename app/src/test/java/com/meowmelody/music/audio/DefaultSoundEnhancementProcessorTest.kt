@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import org.junit.Assert.assertArrayEquals
@@ -25,31 +26,60 @@ class DefaultSoundEnhancementProcessorTest {
     }
 
     @Test
-    fun defaultSpeakerProfileAddsLowFrequencyEnergyWithoutClipping() {
+    fun nonSpeakerRoutesPassFloatSamplesUnchanged() {
+        val samples = sineWave(48_000, 55.0, 0.38f)
+        val processor = DefaultSoundEnhancementProcessor().apply {
+            setOutputTarget(AudioOutputTarget.WIRED)
+        }
+        assertArrayEquals(samples, renderFloat(processor, samples), 0f)
+    }
+
+    @Test
+    fun speakerVirtualBassAddsBoundedSecondAndThirdHarmonics() {
         val samples = sineWave(48_000, 55.0, 0.38f)
         val processor = DefaultSoundEnhancementProcessor().apply {
             setOutputTarget(AudioOutputTarget.SPEAKER)
         }
         val output = renderFloat(processor, samples)
-        assertTrue(rms(output) > rms(samples) * 1.03)
+
         assertTrue(output.all { it.isFinite() && abs(it) <= 1f })
+        assertTrue(amplitudeAt(output, 110.0, 48_000) > 0.006)
+        assertTrue(amplitudeAt(output, 165.0, 48_000) > 0.0005)
     }
 
     @Test
-    fun headphoneRouteDoesNotUseSpeakerVirtualBassLayer() {
+    fun eqBassMixReducesButDoesNotDisableVirtualBass() {
         val samples = sineWave(48_000, 55.0, 0.38f)
-        val speaker = renderFloat(
+        val full = renderFloat(
             DefaultSoundEnhancementProcessor().apply {
                 setOutputTarget(AudioOutputTarget.SPEAKER)
+                setEqBassMix(1f)
             }, samples
         )
-        val headphones = renderFloat(
+        val eqActive = renderFloat(
             DefaultSoundEnhancementProcessor().apply {
-                setOutputTarget(AudioOutputTarget.BLUETOOTH)
+                setOutputTarget(AudioOutputTarget.SPEAKER)
+                setEqBassMix(0.55f)
             }, samples
         )
-        val difference = speaker.indices.sumOf { abs(speaker[it] - headphones[it]).toDouble() }
-        assertTrue(difference > 0.01)
+
+        val fullSecondHarmonic = amplitudeAt(full, 110.0, 48_000)
+        val eqSecondHarmonic = amplitudeAt(eqActive, 110.0, 48_000)
+        assertTrue(fullSecondHarmonic > eqSecondHarmonic)
+        assertTrue(eqSecondHarmonic > 0.002)
+    }
+
+    @Test
+    fun highFrequencyOnlyInputDoesNotCreateSignificantBassHarmonics() {
+        val samples = sineWave(48_000, 1_000.0, 0.30f)
+        val output = renderFloat(DefaultSoundEnhancementProcessor(), samples)
+        val addedEnergy = sqrt(
+            output.indices.sumOf { index ->
+                val difference = (output[index] - samples[index]).toDouble()
+                difference * difference
+            } / output.size
+        )
+        assertTrue(addedEnergy < 0.002)
     }
 
     @Test
@@ -91,6 +121,17 @@ class DefaultSoundEnhancementProcessorTest {
             (sin(2.0 * PI * frequencyHz * index / sampleRate) * amplitude).toFloat()
         }
 
-    private fun rms(samples: FloatArray): Double =
-        sqrt(samples.sumOf { it.toDouble() * it.toDouble() } / samples.size)
+    private fun amplitudeAt(samples: FloatArray, frequencyHz: Double, sampleRate: Int): Double {
+        val start = sampleRate / 5
+        val count = (sampleRate * 4) / 5
+        var real = 0.0
+        var imaginary = 0.0
+        for (offset in 0 until count) {
+            val phase = 2.0 * PI * frequencyHz * offset / sampleRate
+            val sample = samples[start + offset].toDouble()
+            real += sample * cos(phase)
+            imaginary -= sample * sin(phase)
+        }
+        return 2.0 * sqrt(real * real + imaginary * imaginary) / count
+    }
 }
