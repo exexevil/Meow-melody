@@ -76,6 +76,7 @@ import com.meowmelody.music.domain.SeekBarStyle
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.VisualizerFrame
 import com.meowmelody.music.domain.VisualizerStyle
+import com.meowmelody.music.library.RemoteMetadataSuggestion
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -697,7 +698,11 @@ fun AddToPlaylistDialog(
 fun MetadataEditDialog(
     track: Track,
     onSave: (title: String, artist: String, album: String, genre: String, year: Int?, tags: String, notes: String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onlineSuggestions: List<RemoteMetadataSuggestion> = emptyList(),
+    isSearchingOnline: Boolean = false,
+    onSearchOnline: () -> Unit = {},
+    onApplyOnlineSuggestion: (RemoteMetadataSuggestion) -> Unit = {}
 ) {
     var title by remember(track.id) { mutableStateOf(track.title) }
     var artist by remember(track.id) { mutableStateOf(track.artist) }
@@ -713,9 +718,26 @@ fun MetadataEditDialog(
         text = {
             LazyColumn(
                 flingBehavior = currentMeowFlingBehavior(),
-                modifier = Modifier.height(340.dp),
+                modifier = Modifier.height(390.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                item(contentType = "online_search") {
+                    Button(onClick = onSearchOnline, enabled = !isSearchingOnline, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (isSearchingOnline) "Searching MusicBrainz…" else "Find Online Metadata")
+                    }
+                }
+                if (onlineSuggestions.isNotEmpty()) {
+                    item(contentType = "online_header") { Text("Online suggestions • choose one to apply", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    items(onlineSuggestions, key = { it.recordingMbid }, contentType = { "online_suggestion" }) { suggestion ->
+                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(suggestion.title, style = MaterialTheme.typography.titleSmall)
+                                Text(listOf(suggestion.artist, suggestion.album, suggestion.year?.toString()).filter { !it.isNullOrBlank() }.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { onApplyOnlineSuggestion(suggestion) }) { Text("Apply this match") }
+                            }
+                        }
+                    }
+                }
                 item(contentType = "field") { OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
                 item(contentType = "field") { OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
                 item(contentType = "field") { OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
