@@ -31,7 +31,7 @@ jobs:
         uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
-          build-mode: autobuild
+          build-mode: manual
           queries: security-extended
 
       - name: Set up JDK 17
@@ -40,8 +40,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Autobuild Kotlin project
-        uses: github/codeql-action/autobuild@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build app for CodeQL extraction (without emulator tasks)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
