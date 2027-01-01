@@ -65,6 +65,7 @@ class PlaybackController(
 
     private var foregroundVisualizerWanted = false
     private var globalBackgroundWanted = false
+    private var appParticlesWanted = false
 
     private val _metadataState = MutableStateFlow(PlaybackMetadataState())
     val metadataState: StateFlow<PlaybackMetadataState> = _metadataState.asStateFlow()
@@ -219,8 +220,14 @@ class PlaybackController(
         dispatchCombinedVisualizerDemand()
     }
 
+    fun setAppParticlesConsumerActive(active: Boolean) {
+        appParticlesWanted = active
+        visualizerEngine.setConsumerActive(VisualizerConsumer.APP_PARTICLES, active)
+        dispatchCombinedVisualizerDemand()
+    }
+
     private fun dispatchCombinedVisualizerDemand() {
-        val anyNeeded = foregroundVisualizerWanted || globalBackgroundWanted
+        val anyNeeded = foregroundVisualizerWanted || globalBackgroundWanted || appParticlesWanted
         if (lastVisualizerCommandActive == anyNeeded) return
         lastVisualizerCommandActive = anyNeeded
         sendVisualizerActiveCommand(anyNeeded)

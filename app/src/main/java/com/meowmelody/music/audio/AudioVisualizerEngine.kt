@@ -40,11 +40,19 @@ data class MusicVisualFeatures(
 }
 
 /**
- * Multi-consumer demand identifier so foreground visualizer and global background share one engine.
+ * Multi-consumer demand identifier. All consumers share one PCM reader and one FFT pass.
  */
 enum class VisualizerConsumer(val mask: Int) {
     FOREGROUND_VISUALIZER(1 shl 0),
-    GLOBAL_BACKGROUND(1 shl 1)
+    GLOBAL_BACKGROUND(1 shl 1),
+    APP_PARTICLES(1 shl 2)
+}
+
+/** Returns true when every active consumer is a passive, non-player-screen visual layer. */
+internal fun isPassiveVisualizerConsumerMask(mask: Int): Boolean {
+    val passiveVisualMask = VisualizerConsumer.GLOBAL_BACKGROUND.mask or
+        VisualizerConsumer.APP_PARTICLES.mask
+    return mask != 0 && (mask and passiveVisualMask) == mask
 }
 
 /**
@@ -121,11 +129,8 @@ class AudioVisualizerEngine {
 
     private fun hasActiveConsumer(): Boolean = consumerMask.get() != 0
 
-    private fun hasOnlyPassiveVisualConsumers(mask: Int): Boolean {
-        val passiveVisualMask =
-            VisualizerConsumer.GLOBAL_BACKGROUND.mask
-        return mask != 0 && (mask and passiveVisualMask) == mask
-    }
+    private fun hasOnlyPassiveVisualConsumers(mask: Int): Boolean =
+        isPassiveVisualizerConsumerMask(mask)
 
     private fun createSink(deck: DeckId, ring: PcmRingBuffer): TeeAudioProcessor.AudioBufferSink {
         return object : TeeAudioProcessor.AudioBufferSink {
@@ -134,7 +139,8 @@ class AudioVisualizerEngine {
             }
 
             override fun handleBuffer(buffer: ByteBuffer) {
-                if (!hasActiveConsumer() || !isEnabled.get()) return
+                val activeMask = consumerMask.get()
+                if (activeMask == 0 || (!isEnabled.get() && !isPassiveVisualizerConsumerMask(activeMask))) return
                 if (!buffer.hasRemaining()) return
                 ring.writeReadOnly(buffer)
                 if (deck == DeckId.CROSSFADE) {
