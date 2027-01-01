@@ -38,19 +38,16 @@ class MeowMelodyApp : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // A memory callback can arrive before any Activity has requested the dependency
-        // container. Do not initialize the database/audio stack just to handle that callback.
         if (level >= TRIM_MEMORY_BACKGROUND && containerDelegate.isInitialized()) {
-            runCatching { container.visualizerEngine.clearBuffers() }
+            // AppContainer checks the visualizer's own lazy state; this callback never
+            // allocates a previously unused audio engine merely to reclaim memory.
+            containerDelegate.value.clearInitializedMemory()
         }
     }
 
     override fun onTerminate() {
         if (containerDelegate.isInitialized()) {
-            runCatching { container.scanner.unregisterObserver() }
-            runCatching { container.visualizerEngine.stop() }
-            runCatching { container.audioEffectsManager.release() }
-            runCatching { container.playbackController.release() }
+            containerDelegate.value.releaseInitializedComponents()
         }
         super.onTerminate()
     }
