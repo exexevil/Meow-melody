@@ -87,6 +87,7 @@ private enum class SettingsCategory(val label: String, val keywords: String) {
     NAVIGATION("Navigation", "pill bar placement editor gesture swipe back"),
     LIBRARY("Library", "album grid row height artwork duplicate excluded folder rescan cache"),
     BACKUP("Backup & Data", "export restore json backup presets playlists"),
+    CLOUD("Cloud & Online", "cloud account google sign in sync online lyrics artwork metadata"),
     ACCESSIBILITY("Performance", "performance low power reduced motion haptic realme"),
     ABOUT("About", "version privacy offline microphone internet")
 }
@@ -113,7 +114,14 @@ fun SettingsScreen(
     onClearArtworkCache: () -> Unit,
     lyricsFolderLabel: String = "Not selected",
     onPickLyricsFolder: () -> Unit = {},
-    onClearLyricsFolder: () -> Unit = {}
+    onClearLyricsFolder: () -> Unit = {},
+    cloudConfigured: Boolean = false,
+    cloudAccountEmail: String? = null,
+    cloudStatus: String? = null,
+    cloudBusy: Boolean = false,
+    onCloudSignIn: () -> Unit = {},
+    onCloudSignOut: () -> Unit = {},
+    onCloudSyncNow: () -> Unit = {}
 ) {
     val accent = LocalMeowAccent.current
     var showSavePresetDialog by remember { mutableStateOf(false) }
@@ -778,7 +786,33 @@ fun SettingsScreen(
                 }
             }
 
-            // 9. Accessibility & Performance
+            // 9. Cloud & Online
+            if (shouldShow(SettingsCategory.CLOUD, "google account cloud backup sync online metadata lyrics")) {
+                item(key = "cat_cloud") {
+                    SettingsCard("9. Cloud & Online") {
+                        Text(
+                            "Keep playlists, favorites, ratings, notes, custom metadata and selected preferences backed up to your account. Music files stay on this device.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!cloudConfigured) {
+                            Text("Cloud services need Supabase project credentials and Google OAuth setup.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        if (cloudAccountEmail != null) {
+                            Text("Signed in as $cloudAccountEmail", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = onCloudSyncNow, enabled = cloudConfigured && !cloudBusy, modifier = Modifier.weight(1f)) { Text(if (cloudBusy) "Syncing…" else "Sync Now") }
+                                OutlinedButton(onClick = onCloudSignOut, enabled = !cloudBusy, modifier = Modifier.weight(1f)) { Text("Sign Out") }
+                            }
+                        } else {
+                            Button(onClick = onCloudSignIn, enabled = cloudConfigured && !cloudBusy, modifier = Modifier.fillMaxWidth()) { Text(if (cloudBusy) "Please wait…" else "Continue with Google") }
+                        }
+                        cloudStatus?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Text("Background sync requires a network connection and may be delayed by Android battery management.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            // 10. Accessibility & Performance
             if (shouldShow(SettingsCategory.ACCESSIBILITY, "performance mode full performance 60 fps adaptive low power reduced motion haptics")) {
                 item(key = "cat_accessibility") {
                     SettingsCard("9. Accessibility & Performance") {
@@ -811,13 +845,13 @@ fun SettingsScreen(
                 }
             }
 
-            // 10. About & Privacy
+            // 11. About & Privacy
             if (shouldShow(SettingsCategory.ABOUT, "meow melody version build offline privacy")) {
                 item(key = "cat_about") {
                     SettingsCard("10. About & Privacy") {
                         Text("Meow Melody ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Offline-first native Android music player built with Kotlin, Jetpack Compose, Material 3, Media3 ExoPlayer, Room, and DataStore. No accounts, no analytics, no microphone (RECORD_AUDIO) permission, and no internet permission.",
+                            "Native Android music player with local playback and optional online account sync, lyrics and artwork metadata lookup. Music files remain on your device. No microphone (RECORD_AUDIO) permission is requested.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
