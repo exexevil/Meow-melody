@@ -27,7 +27,7 @@
 
 ### 4. Audio Engine, Room v4 Schemas, Security & Pill Navigation
 - Shared Media3 `TeeAudioProcessor` PCM FFT (`AudioVisualizerEngine`) + dual-deck crossfade + offload toggling (`zero` volume normalization / ReplayGain anywhere).
-- Room v1/v2/v3/v4 exported schemas under `app/schemas/` with non-destructive `MIGRATION_1_2`, `MIGRATION_2_3` and historical `MIGRATION_3_4`, bounded 16 MB JSON backup import, hardened Auto Backup rules (`backup_rules.xml`, `data_extraction_rules.xml`), and preserved `FloatingMusicButton`, `PillNavigationBar`, 5 AppWidgets, and Android Auto.
+- Room v1/v2/v3/v4 exported schemas under `app/schemas/` with non-destructive `MIGRATION_1_2`, `MIGRATION_2_3` and historical `MIGRATION_3_4`, bounded 16 MB manual JSON backup import, and preserved `FloatingMusicButton`, `PillNavigationBar`, 5 AppWidgets, and Android Auto. Android automatic app backup is disabled; use the in-app JSON export/import for portable backups.
 
 ---
 
