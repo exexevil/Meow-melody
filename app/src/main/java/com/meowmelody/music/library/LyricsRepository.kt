@@ -27,6 +27,16 @@ import org.json.JSONObject
  * 2. Persisted SAF lyrics directory URI (via ContentResolver + DocumentsContract — zero MANAGE_EXTERNAL_STORAGE).
  * 3. Direct sidecar `.lrc`/`.txt` fallback when readable on legacy storage.
  */
+data class OnlineLyricsCandidate(
+    val id: Long,
+    val trackName: String,
+    val artistName: String,
+    val albumName: String?,
+    val durationSeconds: Double?,
+    val hasPlainLyrics: Boolean,
+    val hasSyncedLyrics: Boolean
+)
+
 class LyricsRepository(
     private val context: Context,
     private val database: AppDatabase
@@ -185,6 +195,105 @@ class LyricsRepository(
             )
             database.extrasDao().upsertLyrics(cached)
             LibraryLogic.parseLyrics(track.id, rawLyrics, source)
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+
+    /**
+     * Searches LRCLIB alternatives only after an explicit user action.
+     * The Vercel endpoint caches provider responses and applies upstream retry handling.
+     */
+    suspend fun searchOnlineLyrics(track: Track): List<OnlineLyricsCandidate> = withContext(Dispatchers.IO) {
+        val query = Uri.encode("${track.title} ${track.artist}".trim())
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL("https://meow-melody.vercel.app/api/search?q=$query").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6_000
+                readTimeout = 9_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "MEOW MELODY Android/1.1")
+            }
+            val status = connection.responseCode
+            if (status == 429 || status == 503) {
+                val retryDelay = parseRetryAfterDelay(connection.getHeaderField("Retry-After"))
+                context.getSharedPreferences("remote_lyrics", Context.MODE_PRIVATE).edit()
+                    .putLong("lrclib_retry_not_before_ms", System.currentTimeMillis() + retryDelay)
+                    .apply()
+                return@withContext emptyList()
+            }
+            if (status != HttpURLConnection.HTTP_OK) return@withContext emptyList()
+            val root = JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            val results = root.optJSONArray("results") ?: return@withContext emptyList()
+            buildList {
+                for (index in 0 until results.length()) {
+                    val item = results.optJSONObject(index) ?: continue
+                    val id = item.optLong("id", -1L)
+                    if (id <= 0L) continue
+                    add(
+                        OnlineLyricsCandidate(
+                            id = id,
+                            trackName = item.optString("trackName", ""),
+                            artistName = item.optString("artistName", ""),
+                            albumName = item.optString("albumName").takeIf { it.isNotBlank() && it != "null" },
+                            durationSeconds = item.optDouble("duration").takeIf { it.isFinite() && it > 0.0 },
+                            hasPlainLyrics = item.optBoolean("hasPlainLyrics"),
+                            hasSyncedLyrics = item.optBoolean("hasSyncedLyrics")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /**
+     * Fetches a user-selected LRCLIB record by ID and caches it in Room.
+     * A selected alternative intentionally replaces the current lyrics for this local track.
+     */
+    suspend fun loadOnlineLyricsById(track: Track, lyricsId: Long): TrackLyrics? = withContext(Dispatchers.IO) {
+        if (lyricsId <= 0L) return@withContext null
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL("https://meow-melody.vercel.app/api/lyrics?id=$lyricsId").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6_000
+                readTimeout = 9_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "MEOW MELODY Android/1.1")
+            }
+            val status = connection.responseCode
+            if (status == 429 || status == 503) {
+                val retryDelay = parseRetryAfterDelay(connection.getHeaderField("Retry-After"))
+                context.getSharedPreferences("remote_lyrics", Context.MODE_PRIVATE).edit()
+                    .putLong("lrclib_retry_not_before_ms", System.currentTimeMillis() + retryDelay)
+                    .apply()
+                return@withContext null
+            }
+            if (status != HttpURLConnection.HTTP_OK) return@withContext null
+            val root = JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            if (!root.optBoolean("found", false)) return@withContext null
+            val payload = root.optJSONObject("lyrics") ?: return@withContext null
+            val synced = payload.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+            val plain = payload.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+            val raw = synced ?: plain ?: return@withContext null
+            val source = if (synced != null) "LRCLIB Synced" else "LRCLIB Plain"
+            database.extrasDao().upsertLyrics(
+                LyricsCacheEntity(
+                    trackId = track.id,
+                    rawText = raw,
+                    sourceLabel = source,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+            LibraryLogic.parseLyrics(track.id, raw, source)
         } catch (_: Exception) {
             null
         } finally {

@@ -89,6 +89,7 @@ import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.TrackLyrics
 import com.meowmelody.music.library.MetadataEditRequest
 import com.meowmelody.music.library.RemoteMetadataSuggestion
+import com.meowmelody.music.library.OnlineLyricsCandidate
 import com.meowmelody.music.navigation.NavigationEditorScreen
 import com.meowmelody.music.navigation.PillNavigationBar
 import com.meowmelody.music.navigation.PillNavigationRail
@@ -357,10 +358,14 @@ private fun MeowMelodyRootApp(
     // Load local lyrics on track change. Online lookup is opt-in from the Lyrics panel only.
     var currentLyrics by remember { mutableStateOf<TrackLyrics?>(null) }
     var onlineLyricsLoadingForTrackId by remember { mutableStateOf<Long?>(null) }
+    var onlineLyricsAlternatives by remember { mutableStateOf<List<OnlineLyricsCandidate>>(emptyList()) }
+    var onlineLyricsSearchLoading by remember { mutableStateOf(false) }
     LaunchedEffect(playbackMeta.currentTrack?.id) {
         val t = playbackMeta.currentTrack
         currentLyrics = null
         onlineLyricsLoadingForTrackId = null
+        onlineLyricsAlternatives = emptyList()
+        onlineLyricsSearchLoading = false
         currentLyrics = if (t != null) container.lyricsRepository.loadLyricsForTrack(t) else null
     }
 
@@ -1117,7 +1122,34 @@ private fun MeowMelodyRootApp(
                     onSetSleepDuration = { container.playbackController.setSleepTimerDuration(it) },
                     onSetSleepEndOfTrack = { container.playbackController.setSleepTimerEndOfTrack() },
                     onSetSleepTrackCount = { container.playbackController.setSleepTimerTrackCount(it) },
-                    onCancelSleepTimer = { container.playbackController.cancelSleepTimer() }
+                    onCancelSleepTimer = { container.playbackController.cancelSleepTimer() },
+                    onSearchOnlineAlternatives = {
+                        val target = playbackMeta.currentTrack
+                        if (target != null && !onlineLyricsSearchLoading) {
+                            onlineLyricsSearchLoading = true
+                            scope.launch {
+                                onlineLyricsAlternatives = runCatching { container.lyricsRepository.searchOnlineLyrics(target) }.getOrDefault(emptyList())
+                                onlineLyricsSearchLoading = false
+                                if (onlineLyricsAlternatives.isEmpty()) statusMessage = "No alternative lyrics were found or the provider is temporarily unavailable."
+                            }
+                        }
+                    },
+                    onlineLyricsAlternatives = onlineLyricsAlternatives,
+                    isSearchingOnlineAlternatives = onlineLyricsSearchLoading,
+                    onSelectOnlineAlternative = { candidate ->
+                        val target = playbackMeta.currentTrack
+                        if (target != null) {
+                            scope.launch {
+                                val selected = container.lyricsRepository.loadOnlineLyricsById(target, candidate.id)
+                                if (selected != null && playbackMeta.currentTrack?.id == target.id) {
+                                    currentLyrics = selected
+                                    statusMessage = "Selected ${candidate.trackName} lyrics."
+                                } else {
+                                    statusMessage = "Unable to load that lyrics version."
+                                }
+                            }
+                        }
+                    }
                 )
             }
 

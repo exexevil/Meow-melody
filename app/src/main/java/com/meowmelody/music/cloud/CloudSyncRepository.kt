@@ -34,11 +34,9 @@ class CloudSyncRepository(
             ).let { json.decodeFromString<CloudSyncEnvelope>(it) }
 
             val local = buildLocalSnapshot()
-            val merged = if (remote.found && remote.payload != null) {
-                mergeSnapshots(remote.payload, local)
-            } else {
-                local
-            }
+            val localTrackKeys = container.database.trackDao().getAllTracks().map(CloudTrackIdentity::key).toSet()
+            val merged = if (remote.found && remote.payload != null) mergeSnapshots(remote.payload, local, localTrackKeys) else local
+            var finalSnapshot = merged
 
             var revision = remote.revision
             var pushed = push(token, revision, merged)
@@ -46,11 +44,14 @@ class CloudSyncRepository(
                 val latest = request("/api/sync/pull", "GET", token)
                     .let { json.decodeFromString<CloudSyncEnvelope>(it) }
                 val latestPayload = latest.payload ?: error("Cloud changed but returned no backup.")
-                val retrySnapshot = mergeSnapshots(latestPayload, buildLocalSnapshot())
+                val retryLocal = buildLocalSnapshot()
+                val retryTrackKeys = container.database.trackDao().getAllTracks().map(CloudTrackIdentity::key).toSet()
+                val retrySnapshot = mergeSnapshots(latestPayload, retryLocal, retryTrackKeys)
                 revision = latest.revision
                 pushed = push(token, revision, retrySnapshot)
                 if (pushed.conflict) error("Cloud data changed again on another device. Retry sync in a moment.")
                 applySnapshot(retrySnapshot)
+                finalSnapshot = retrySnapshot
             } else {
                 applySnapshot(merged)
             }
@@ -58,7 +59,7 @@ class CloudSyncRepository(
             preferences.edit()
                 .putLong("revision", pushed.revision)
                 .putLong("last_sync_ms", System.currentTimeMillis())
-                .putString("snapshot", json.encodeToString(if (pushed.conflict) merged else merged))
+                .putString("snapshot", json.encodeToString(finalSnapshot))
                 .apply()
             "Cloud sync complete • revision ${pushed.revision}"
         }
@@ -114,7 +115,7 @@ class CloudSyncRepository(
         )
     }
 
-    private fun mergeSnapshots(remote: CloudBackupPayload, local: CloudBackupPayload): CloudBackupPayload {
+    private fun mergeSnapshots(remote: CloudBackupPayload, local: CloudBackupPayload, localTrackKeys: Set<String>): CloudBackupPayload {
         val localPlaylists = local.playlists.associateBy { it.cloudId }
         val remotePlaylists = remote.playlists.associateBy { it.cloudId }
         val mergedPlaylists = (remotePlaylists.keys + localPlaylists.keys).mapNotNull { id ->
@@ -123,7 +124,7 @@ class CloudSyncRepository(
             when {
                 device == null -> cloud
                 cloud == null -> device
-                else -> device.copy(trackKeys = (device.trackKeys + cloud.trackKeys).distinct())
+                else -> device.copy(trackKeys = (device.trackKeys + cloud.trackKeys.filterNot { it in localTrackKeys }).distinct())
             }
         }
         val mergedTracks = (remote.tracks.associateBy { it.trackKey } + local.tracks.associateBy { it.trackKey })

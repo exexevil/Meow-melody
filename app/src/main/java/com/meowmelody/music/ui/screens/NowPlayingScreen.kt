@@ -92,6 +92,7 @@ import com.meowmelody.music.domain.RepeatMode as PlayerRepeatMode
 import com.meowmelody.music.domain.SleepTimerMode
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.TrackLyrics
+import com.meowmelody.music.library.OnlineLyricsCandidate
 import com.meowmelody.music.domain.VisualizerStatus
 import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.CustomSeekBar
@@ -134,7 +135,11 @@ fun NowPlayingScreen(
     onSetSleepDuration: (Long) -> Unit,
     onSetSleepEndOfTrack: () -> Unit,
     onSetSleepTrackCount: (Int) -> Unit,
-    onCancelSleepTimer: () -> Unit
+    onCancelSleepTimer: () -> Unit,
+    onSearchOnlineAlternatives: () -> Unit = {},
+    onlineLyricsAlternatives: List<OnlineLyricsCandidate> = emptyList(),
+    isSearchingOnlineAlternatives: Boolean = false,
+    onSelectOnlineAlternative: (OnlineLyricsCandidate) -> Unit = {}
 ) {
     val track = metadataState.currentTrack ?: return
     val context = LocalContext.current
@@ -390,7 +395,11 @@ fun NowPlayingScreen(
                             onImport = onImportLyrics,
                             onFindOnline = onFetchOnlineLyrics,
                             isOnlineLoading = isOnlineLyricsLoading,
-                            onAdjustOffset = { delta -> onAdjustLyricsOffset(track.id, delta) }
+                            onAdjustOffset = { delta -> onAdjustLyricsOffset(track.id, delta) },
+                            onSearchAlternatives = onSearchOnlineAlternatives,
+                            searchResults = onlineLyricsAlternatives,
+                            isSearchingAlternatives = isSearchingOnlineAlternatives,
+                            onSelectAlternative = onSelectOnlineAlternative
                         )
                     } else {
                         val artFraction = when {
@@ -748,12 +757,18 @@ internal fun LyricsPanel(
     onImport: () -> Unit,
     onFindOnline: () -> Unit,
     isOnlineLoading: Boolean,
-    onAdjustOffset: (Long) -> Unit
+    onAdjustOffset: (Long) -> Unit,
+    onSearchAlternatives: () -> Unit = {},
+    searchResults: List<OnlineLyricsCandidate> = emptyList(),
+    isSearchingAlternatives: Boolean = false,
+    onSelectAlternative: (OnlineLyricsCandidate) -> Unit = {}
 ) {
     val accent = LocalMeowAccent.current
     val listState = rememberLazyListState()
     val progress by progressFlow.collectAsStateWithLifecycle()
     var lastManualScrollMs by remember { mutableLongStateOf(0L) }
+    var showAlternativesDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(searchResults) { if (searchResults.isNotEmpty()) showAlternativesDialog = true }
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
@@ -789,6 +804,7 @@ internal fun LyricsPanel(
                 TextButton(onClick = { onAdjustOffset(+500L) }) { Text("+0.5s") }
             }
             Row {
+                TextButton(onClick = onSearchAlternatives, enabled = !isSearchingAlternatives) { Text(if (isSearchingAlternatives) "Searching…" else "Alternatives") }
                 IconButton(onClick = onImport) { Icon(Icons.Rounded.FileUpload, contentDescription = "Import LRC file") }
                 IconButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, contentDescription = "Edit lyrics") }
             }
@@ -811,6 +827,9 @@ internal fun LyricsPanel(
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(onClick = onFindOnline, enabled = !isOnlineLoading) {
                         Text(if (isOnlineLoading) "Searching..." else "Find Online Lyrics")
+                    }
+                    TextButton(onClick = onSearchAlternatives, enabled = !isSearchingAlternatives) {
+                        Text(if (isSearchingAlternatives) "Searching alternatives…" else "Search alternative versions")
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -847,5 +866,31 @@ internal fun LyricsPanel(
                 item(contentType = "spacer") { Spacer(modifier = Modifier.height(40.dp)) }
             }
         }
+    }
+
+    if (showAlternativesDialog) {
+        AlertDialog(
+            onDismissRequest = { showAlternativesDialog = false },
+            title = { Text("Choose Online Lyrics") },
+            text = {
+                LazyColumn(modifier = Modifier.height(300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(searchResults, key = { _, item -> item.id }) { _, item ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            TextButton(onClick = { onSelectAlternative(item); showAlternativesDialog = false }) {
+                                Column(horizontalAlignment = Alignment.Start) {
+                                    Text(item.trackName, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        listOfNotNull(item.artistName.takeIf { it.isNotBlank() }, item.albumName, if (item.hasSyncedLyrics) "Synced lyrics" else if (item.hasPlainLyrics) "Plain lyrics" else null).joinToString(" • "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAlternativesDialog = false }) { Text("Close") } }
+        )
     }
 }
