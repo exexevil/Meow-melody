@@ -17,6 +17,9 @@ concurrency:
 jobs:
   build-android-apk:
     name: Build, Test & Package Debug APK
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
