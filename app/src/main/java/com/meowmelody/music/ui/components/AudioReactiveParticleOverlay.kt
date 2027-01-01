@@ -26,6 +26,7 @@ import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
 import com.meowmelody.music.ui.lighting.smoothVisualValue
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
