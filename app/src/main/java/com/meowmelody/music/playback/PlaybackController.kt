@@ -546,32 +546,26 @@ class PlaybackController(
     }
 
     fun addNext(track: Track) {
-        val player = controller
-        if (player == null) {
-            playTracks(listOf(track))
-            return
-        }
-        if (player.mediaItemCount == 0) {
-            playTracks(listOf(track))
-        } else {
-            val insertAt = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
-            player.addMediaItem(insertAt, track.toMediaItem())
-            syncMetadataAndProgress()
+        ensureConnectedAndRun("addNext") { player ->
+            if (player.mediaItemCount == 0) {
+                executePlayTracks(player, listOf(track), startIndex = 0, shuffle = false)
+            } else {
+                val insertAt = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
+                player.addMediaItem(insertAt, track.toMediaItem())
+                syncMetadataAndProgress()
+            }
         }
     }
 
     fun addToQueue(tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        val player = controller
-        if (player == null) {
-            playTracks(tracks)
-            return
-        }
-        if (player.mediaItemCount == 0) {
-            playTracks(tracks)
-        } else {
-            player.addMediaItems(tracks.map { it.toMediaItem() })
-            syncMetadataAndProgress()
+        ensureConnectedAndRun("addToQueue") { player ->
+            if (player.mediaItemCount == 0) {
+                executePlayTracks(player, tracks, startIndex = 0, shuffle = false)
+            } else {
+                player.addMediaItems(tracks.map { it.toMediaItem() })
+                syncMetadataAndProgress()
+            }
         }
     }
 
