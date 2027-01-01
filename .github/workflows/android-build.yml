@@ -27,6 +27,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Validate Supabase build configuration
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${SUPABASE_URL:-}" ]]; then
+            echo "::error title=Missing GitHub Actions secret::Add the repository Actions secret SUPABASE_URL."
+            exit 1
+          fi
+          if [[ "${SUPABASE_URL}" != https://* ]]; then
+            echo "::error title=Invalid Supabase URL::SUPABASE_URL must start with https://."
+            exit 1
+          fi
+          if [[ -z "${SUPABASE_ANON_KEY:-}" ]]; then
+            echo "::error title=Missing GitHub Actions secret::Add the repository Actions secret SUPABASE_ANON_KEY."
+            exit 1
+          fi
+          echo "Supabase build configuration is present."
+
+      - name: Explain fork pull-request cloud configuration
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: echo "::warning::GitHub withholds repository secrets from fork pull requests. This validation build will have cloud sync disabled; configure secrets and build from the trusted repository to produce a cloud-enabled APK."
+
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v6
         with:
