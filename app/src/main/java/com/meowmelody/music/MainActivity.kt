@@ -925,7 +925,11 @@ private fun MeowMelodyRootApp(
     }
 
     // Root container with SINGLE shared GlobalReactiveBackground rendered behind all app screens
-    Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             GlobalReactiveBackground(
                 artworkUri = playbackMeta.currentTrack?.artworkUri,
