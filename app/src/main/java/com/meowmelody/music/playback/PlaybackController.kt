@@ -194,8 +194,12 @@ class PlaybackController(
         }
     }
 
-    fun updateTrackCatalog(tracks: List<Track>) {
-        cachedTrackMap = tracks.associateBy { it.id }
+    /**
+     * The ViewModel owns and incrementally updates this map. Retaining its reference avoids
+     * an O(n) associateBy allocation whenever only one track's user metadata changes.
+     */
+    fun updateTrackCatalog(trackMap: Map<Long, Track>) {
+        cachedTrackMap = trackMap
         if (controller != null) {
             syncMetadataAndProgress()
         }
