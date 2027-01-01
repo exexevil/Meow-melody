@@ -87,7 +87,9 @@ class LyricsRepository(
             )
             for (file in candidates) {
                 if (runCatching { file.exists() && file.canRead() }.getOrDefault(false)) {
-                    val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+                    val content = runCatching {
+                        file.inputStream().use { LyricsTextReader.readUtf8(it) }
+                    }.getOrNull()
                     if (!content.isNullOrBlank()) {
                         database.extrasDao().upsertLyrics(
                             LyricsCacheEntity(trackId = track.id, rawText = content, sourceLabel = file.name)
@@ -120,7 +122,7 @@ class LyricsRepository(
                     if (displayName.lowercase() in targetNamesLower) {
                         val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idCol))
                         val text = context.contentResolver.openInputStream(fileUri)?.use { stream ->
-                            stream.readBytes().toString(Charsets.UTF_8)
+                            LyricsTextReader.readUtf8(stream)
                         }
                         if (!text.isNullOrBlank()) {
                             return@use displayName to text
@@ -308,7 +310,7 @@ class LyricsRepository(
         runCatching {
             val stream = context.contentResolver.openInputStream(uri)
                 ?: error("Unable to open selected lyrics file")
-            val text = stream.use { it.readBytes().toString(Charsets.UTF_8) }
+            val text = stream.use { LyricsTextReader.readUtf8(it) }
             saveManualLyrics(trackId, text, offsetMs = 0L, sourceLabel = "Imported LRC")
         }
     }
