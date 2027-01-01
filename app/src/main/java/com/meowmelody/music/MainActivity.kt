@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
 import com.meowmelody.music.core.AppContainer
+import com.meowmelody.music.cloud.CloudSyncScheduler
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.MeowMelodyTheme
 import com.meowmelody.music.data.BookmarkEntity
@@ -135,6 +136,11 @@ class MainActivity : ComponentActivity() {
         }
 
         val container = (application as MeowMelodyApp).container
+        container.cloudAccount.handleDeepLink(intent)
+        lifecycleScope.launch {
+            container.cloudAccount.refresh()
+            if (container.cloudAccount.state.value.email != null) CloudSyncScheduler.schedule(this@MainActivity)
+        }
         var isCustomizationReady by mutableStateOf(false)
         var initialCustomization by mutableStateOf(FullCustomizationState())
 
@@ -187,6 +193,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val container = (application as MeowMelodyApp).container
+        container.cloudAccount.handleDeepLink(intent)
+        lifecycleScope.launch {
+            delay(1200L)
+            container.cloudAccount.refresh()
+            if (container.cloudAccount.state.value.email != null) CloudSyncScheduler.schedule(this@MainActivity)
+        }
         if (intent.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
                 (application as MeowMelodyApp).container.playbackController.playSingleUri(uri, "Audio File")
@@ -208,6 +221,8 @@ private fun MeowMelodyRootApp(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
+    val cloudAccount by container.cloudAccount.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { container.cloudAccount.refresh() }
 
 
     val audioPermission = remember {
@@ -813,7 +828,31 @@ private fun MeowMelodyRootApp(
                         container.lyricsRepository.setLyricsDirectoryUri(null)
                         statusMessage = "Lyrics folder cleared"
                     }
-                }
+                },
+                cloudConfigured = cloudAccount.configured,
+                cloudAccountEmail = cloudAccount.email,
+                cloudStatus = cloudAccount.message,
+                cloudBusy = cloudAccount.busy,
+                onCloudSignIn = {
+                    scope.launch {
+                        runCatching { container.cloudAccount.signInWithGoogle() }
+                            .onFailure { container.cloudAccount.setMessage(it.message ?: "Google sign-in failed.") }
+                    }
+                },
+                onCloudSignOut = {
+                    scope.launch {
+                        runCatching { container.cloudAccount.signOut() }
+                        CloudSyncScheduler.cancel(context)
+                    }
+                },
+                onCloudSyncNow = {
+                    scope.launch {
+                        container.cloudAccount.setMessage("Syncing your cloud library…", busy = true)
+                        val result = container.cloudSyncRepository.syncNow()
+                        result.onSuccess { container.cloudAccount.setMessage(it) }
+                            .onFailure { container.cloudAccount.setMessage(it.message ?: "Cloud sync failed.") }
+                    }
+                },
             )
             NavDestinationId.EQUALIZER -> EqualizerScreen(
                 hardwareState = audioHwState,
