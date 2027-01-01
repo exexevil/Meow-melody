@@ -6,9 +6,11 @@ object LibraryLogic {
 
     fun sortTracks(tracks: List<Track>, order: SortOrder): List<Track> {
         val comparator: Comparator<Track> = when (order.field) {
-            SortField.TITLE -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-            SortField.ARTIST -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }
-            SortField.ALBUM -> compareBy<Track, String>(String.CASE_INSENSITIVE_ORDER) { it.album }
+            // SQLite's built-in NOCASE collation folds ASCII A-Z only. Keep the in-memory
+            // comparator identical so Paging positions, alphabet jumps and playback agree.
+            SortField.TITLE -> compareBy(sqliteNoCaseComparator) { it.title }
+            SortField.ARTIST -> compareBy(sqliteNoCaseComparator) { it.artist }
+            SortField.ALBUM -> compareBy<Track, String>(sqliteNoCaseComparator) { it.album }
                 .thenBy { it.discNumber }
                 .thenBy { it.trackNumber }
             SortField.DURATION -> compareBy { it.durationMs }
@@ -19,7 +21,20 @@ object LibraryLogic {
             SortField.TRACK_NUMBER -> compareBy<Track> { it.discNumber }.thenBy { it.trackNumber }
             SortField.FILE_SIZE -> compareBy { it.sizeBytes }
         }
-        return if (order.ascending) tracks.sortedWith(comparator) else tracks.sortedWith(comparator.reversed())
+        val directedComparator = if (order.ascending) comparator else comparator.reversed()
+        // SQL paging always uses track ID as the final ascending tie-breaker.
+        return tracks.sortedWith(directedComparator.thenBy { it.id })
+    }
+
+    private val sqliteNoCaseComparator = Comparator<String> { left, right ->
+        val sharedLength = minOf(left.length, right.length)
+        for (index in 0 until sharedLength) {
+            val leftChar = left[index].let { if (it in 'A'..'Z') (it.code + 32).toChar() else it }
+            val rightChar = right[index].let { if (it in 'A'..'Z') (it.code + 32).toChar() else it }
+            if (leftChar != rightChar) return@Comparator leftChar.compareTo(rightChar)
+        }
+        left.length.compareTo(right.length)
+    }
     }
 
     fun groupAlbums(tracks: List<Track>): List<Album> {
