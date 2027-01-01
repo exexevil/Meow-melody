@@ -48,6 +48,36 @@ class StartupAndNavigationTest {
     }
 
     @Test
+    fun `audio reactive particles are not mounted during cold start or idle playback`() {
+        assertFalse(
+            StartupLogic.shouldMountAudioReactiveParticles(
+                isPlaying = false,
+                isFullscreenPlayerVisible = false
+            )
+        )
+    }
+
+    @Test
+    fun `audio reactive particles are not mounted over fullscreen player`() {
+        assertFalse(
+            StartupLogic.shouldMountAudioReactiveParticles(
+                isPlaying = true,
+                isFullscreenPlayerVisible = true
+            )
+        )
+    }
+
+    @Test
+    fun `audio reactive particles mount while music plays on regular screens`() {
+        assertTrue(
+            StartupLogic.shouldMountAudioReactiveParticles(
+                isPlaying = true,
+                isFullscreenPlayerVisible = false
+            )
+        )
+    }
+
+    @Test
     fun `ensureAllDestinationsPresent appends MEOW_AI without breaking user nav customization`() {
         val legacyConfig = NavConfig(
             items = listOf(
