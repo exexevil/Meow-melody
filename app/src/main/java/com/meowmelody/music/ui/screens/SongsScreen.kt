@@ -156,7 +156,11 @@ fun SongsScreen(
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { firstIdx ->
-                pagedItems.peek(firstIdx)?.id?.let(onSaveScrollTrackId)
+                // Paging may emit the initial scroll index before its first page is loaded.
+                // Never call peek() outside the currently available item range.
+                if (firstIdx in 0 until pagedItems.itemCount) {
+                    pagedItems.peek(firstIdx)?.id?.let(onSaveScrollTrackId)
+                }
             }
     }
 
