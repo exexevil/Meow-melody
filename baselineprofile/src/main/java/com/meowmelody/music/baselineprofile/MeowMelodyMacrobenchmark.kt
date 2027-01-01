@@ -7,6 +7,8 @@ import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.Until
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,16 +37,19 @@ class MeowMelodyMacrobenchmark {
         startupMode = StartupMode.WARM,
         setupBlock = { startActivityAndWait() }
     ) {
-        runCatching { device.findObject(By.text("Songs"))?.click() }
+        val songsTab = device.wait(Until.findObject(By.text("Songs")), UI_TIMEOUT_MS)
+        assertNotNull("Songs navigation item must be visible", songsTab)
+        songsTab.click()
+
+        val songsList = device.wait(Until.findObject(By.scrollable(true)), UI_TIMEOUT_MS)
+        assertNotNull("Songs screen must expose a scrollable list", songsList)
         device.waitForIdle()
-        runCatching {
-            val scrollable = device.findObject(By.scrollable(true))
-            repeat(3) { scrollable?.fling(Direction.DOWN) }
-            repeat(3) { scrollable?.fling(Direction.UP) }
-        }
+        repeat(3) { checkNotNull(device.findObject(By.scrollable(true))).fling(Direction.DOWN) }
+        repeat(3) { checkNotNull(device.findObject(By.scrollable(true))).fling(Direction.UP) }
     }
 
     private companion object {
         const val TARGET_PACKAGE = "com.meowmelody.music"
+        const val UI_TIMEOUT_MS = 10_000L
     }
 }
