@@ -91,6 +91,9 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUserMeta(meta: TrackUserMetaEntity)
 
+    @Query("DELETE FROM track_metadata_override WHERE trackId = :trackId")
+    suspend fun deleteUserMeta(trackId: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlayHistory(entry: PlayHistoryEntity)
 
