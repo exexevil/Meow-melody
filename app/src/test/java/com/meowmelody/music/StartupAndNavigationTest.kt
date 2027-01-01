@@ -48,31 +48,99 @@ class StartupAndNavigationTest {
     }
 
     @Test
-    fun `audio reactive particles are not mounted during cold start or idle playback`() {
+    fun `audio reactive particles stay unmounted while playback is idle`() {
         assertFalse(
             StartupLogic.shouldMountAudioReactiveParticles(
                 isPlaying = false,
-                isFullscreenPlayerVisible = false
+                activeDestination = NavDestinationId.HOME,
+                isNowPlayingVisible = false,
+                isEqualizerVisible = false,
+                isNavigationEditorVisible = false,
+                isMoreSheetVisible = false
             )
         )
     }
 
     @Test
-    fun `audio reactive particles are not mounted over fullscreen player`() {
-        assertFalse(
-            StartupLogic.shouldMountAudioReactiveParticles(
-                isPlaying = true,
-                isFullscreenPlayerVisible = true
-            )
-        )
-    }
-
-    @Test
-    fun `audio reactive particles mount while music plays on regular screens`() {
+    fun `audio reactive particles return on Home after fullscreen player closes`() {
         assertTrue(
             StartupLogic.shouldMountAudioReactiveParticles(
                 isPlaying = true,
-                isFullscreenPlayerVisible = false
+                activeDestination = NavDestinationId.HOME,
+                isNowPlayingVisible = false,
+                isEqualizerVisible = false,
+                isNavigationEditorVisible = false,
+                isMoreSheetVisible = false
+            )
+        )
+    }
+
+    @Test
+    fun `audio reactive particles stay hidden while fullscreen player is visible`() {
+        assertFalse(
+            StartupLogic.shouldMountAudioReactiveParticles(
+                isPlaying = true,
+                activeDestination = NavDestinationId.HOME,
+                isNowPlayingVisible = true,
+                isEqualizerVisible = false,
+                isNavigationEditorVisible = false,
+                isMoreSheetVisible = false
+            )
+        )
+    }
+
+    @Test
+    fun `audio reactive particles stay hidden on Equalizer`() {
+        assertFalse(
+            StartupLogic.shouldMountAudioReactiveParticles(
+                isPlaying = true,
+                activeDestination = NavDestinationId.HOME,
+                isNowPlayingVisible = false,
+                isEqualizerVisible = true,
+                isNavigationEditorVisible = false,
+                isMoreSheetVisible = false
+            )
+        )
+    }
+
+    @Test
+    fun `audio reactive particles stay hidden on Navigation Editor`() {
+        assertFalse(
+            StartupLogic.shouldMountAudioReactiveParticles(
+                isPlaying = true,
+                activeDestination = NavDestinationId.HOME,
+                isNowPlayingVisible = false,
+                isEqualizerVisible = false,
+                isNavigationEditorVisible = true,
+                isMoreSheetVisible = false
+            )
+        )
+    }
+
+    @Test
+    fun `audio reactive particles stay hidden while More sheet is open`() {
+        assertFalse(
+            StartupLogic.shouldMountAudioReactiveParticles(
+                isPlaying = true,
+                activeDestination = NavDestinationId.HOME,
+                isNowPlayingVisible = false,
+                isEqualizerVisible = false,
+                isNavigationEditorVisible = false,
+                isMoreSheetVisible = true
+            )
+        )
+    }
+
+    @Test
+    fun `audio reactive particles stay hidden on non Home destinations`() {
+        assertFalse(
+            StartupLogic.shouldMountAudioReactiveParticles(
+                isPlaying = true,
+                activeDestination = NavDestinationId.SONGS,
+                isNowPlayingVisible = false,
+                isEqualizerVisible = false,
+                isNavigationEditorVisible = false,
+                isMoreSheetVisible = false
             )
         )
     }
