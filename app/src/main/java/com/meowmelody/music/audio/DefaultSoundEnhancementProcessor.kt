@@ -141,6 +141,14 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
             }
             return softPeakGuard(output)
         }
+
+        private fun softPeakGuard(sample: Float): Float {
+            val magnitude = abs(sample)
+            if (magnitude <= 0.94f) return sample
+            val normalizedOver = ((magnitude - 0.94f) / 0.18f).coerceAtLeast(0f)
+            val limited = 0.94f + 0.06f * (1f - exp(-normalizedOver))
+            return if (sample < 0f) -limited else limited
+        }
     }
 
     private class Biquad(
@@ -216,11 +224,4 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
         }
     }
 
-    private fun softPeakGuard(sample: Float): Float {
-        val magnitude = abs(sample)
-        if (magnitude <= 0.94f) return sample
-        val normalizedOver = ((magnitude - 0.94f) / 0.18f).coerceAtLeast(0f)
-        val limited = 0.94f + 0.06f * (1f - exp(-normalizedOver))
-        return if (sample < 0f) -limited else limited
-    }
 }
