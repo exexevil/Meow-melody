@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
@@ -118,6 +119,7 @@ import com.meowmelody.music.ui.screens.QueueScreen
 import com.meowmelody.music.ui.screens.SearchScreen
 import com.meowmelody.music.ui.screens.SettingsScreen
 import com.meowmelody.music.ui.screens.SongsScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -140,9 +142,23 @@ class MainActivity : ComponentActivity() {
 
         val container = (application as MeowMelodyApp).container
         container.cloudAccount.handleDeepLink(intent)
+        // Cloud account refresh and WorkManager scheduling are optional startup work.
+        // Wait until the first frame so network/auth setup cannot delay the player UI.
         lifecycleScope.launch {
-            container.cloudAccount.refresh()
-            if (container.cloudAccount.state.value.email != null) CloudSyncScheduler.schedule(this@MainActivity)
+            withFrameNanos { }
+            try {
+                withContext(Dispatchers.IO) {
+                    container.cloudAccount.refresh()
+                    if (container.cloudAccount.state.value.email != null) {
+                        runCatching { CloudSyncScheduler.schedule(this@MainActivity) }
+                            .onFailure { Log.w(TAG, "Unable to schedule optional cloud sync", it) }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Optional cloud account refresh failed; offline playback remains available", error)
+            }
         }
         var isCustomizationReady by mutableStateOf(false)
         var initialCustomization by mutableStateOf(FullCustomizationState())
