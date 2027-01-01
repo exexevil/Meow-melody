@@ -53,7 +53,7 @@ import kotlin.math.sin
  * Performance & design guarantees:
  * - Shares [AudioVisualizerEngine] via [MusicVisualFeatures] (zero duplicate FFT engines).
  * - Uses LRU-cached 64px [ArtworkPaletteCache] with luminance/contrast guardrails.
- * - Adapts FPS <= 45 FPS on high-end and <= 22 FPS on low-RAM devices (e.g. realme C31).
+ * - Adaptive mode is hardware-aware; opt-in Full Performance unlocks up to 60 FPS.
  * - Respects OS Battery Saver, animator duration scale, reduced motion, and peaceful pause settling.
  */
 @Composable
@@ -78,7 +78,9 @@ fun GlobalReactiveBackground(
     val isForeground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val sysConstraints = rememberSystemLightingConstraints()
     val fullPerformanceMode = performanceProfile.fullPerformanceMode
-    val effectiveReduced = settings.reducedMotion || globalReducedMotion || sysConstraints.systemAnimatorDisabled
+    val effectiveReduced = settings.reducedMotion ||
+        globalReducedMotion ||
+        (sysConstraints.systemAnimatorDisabled && !fullPerformanceMode)
     val lightingActive = settings.enabled && settings.lightingMode != AnimatedLightingMode.OFF
     val batteryThrottled = sysConstraints.isPowerSaveMode && settings.respectBatterySaver && !fullPerformanceMode
     val wantsLiveAnalysis = lightingActive && isForeground && !effectiveReduced && !batteryThrottled

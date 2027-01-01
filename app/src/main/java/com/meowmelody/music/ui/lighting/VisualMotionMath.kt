@@ -63,6 +63,8 @@ internal fun smoothVisualValue(
     val responseSeconds = (
         if (safeTarget > safeCurrent) attackSeconds else releaseSeconds
     ).coerceAtLeast(0.001f)
-    val alpha = (1.0 - exp(-deltaSeconds / responseSeconds)).toFloat().coerceIn(0f, 1f)
+    val alpha = (
+        1.0 - exp(-deltaSeconds.toDouble() / responseSeconds.toDouble())
+    ).toFloat().coerceIn(0f, 1f)
     return (safeCurrent + (safeTarget - safeCurrent) * alpha).coerceIn(0f, 1f)
 }

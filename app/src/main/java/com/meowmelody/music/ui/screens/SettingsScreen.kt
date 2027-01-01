@@ -373,7 +373,7 @@ fun SettingsScreen(
                             onUpdateCustomization { it.copy(globalBackground = it.globalBackground.copy(reducedMotion = v)) }
                         }
                         Text(
-                            "Hardware-capped <= 45 FPS (<= 22 FPS on low-RAM phones), pauses peacefully on pause/background, and uses zero microphone permission.",
+                            "Adaptive mode uses hardware-aware FPS limits; Full Performance unlocks 60 FPS. Effects pause in background, respect Reduced Motion, and use no microphone permission.",
                             style = MaterialTheme.typography.labelSmall,
                             color = accent
                         )
