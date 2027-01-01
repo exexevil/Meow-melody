@@ -44,4 +44,27 @@ object StartupLogic {
     fun shouldDeferPlaybackConnect(hasExternalAudioIntent: Boolean): Boolean {
         return !hasExternalAudioIntent
     }
+
+    /**
+     * Audio-reactive particles belong only to the active Home screen.
+     *
+     * The full-screen player, Equalizer, Navigation Editor, and More sheet must not
+     * compose this layer. Keeping the gate here makes the screen policy deterministic
+     * and unit-testable, while also avoiding visualizer work on unrelated destinations.
+     */
+    fun shouldMountAudioReactiveParticles(
+        isPlaying: Boolean,
+        activeDestination: NavDestinationId,
+        isNowPlayingVisible: Boolean,
+        isEqualizerVisible: Boolean,
+        isNavigationEditorVisible: Boolean,
+        isMoreSheetVisible: Boolean
+    ): Boolean {
+        return isPlaying &&
+            activeDestination == NavDestinationId.HOME &&
+            !isNowPlayingVisible &&
+            !isEqualizerVisible &&
+            !isNavigationEditorVisible &&
+            !isMoreSheetVisible
+    }
 }

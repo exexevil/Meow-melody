@@ -171,12 +171,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Schedule idle analysis only after the first UI frame, keeping cold-start work minimal.
-        lifecycleScope.launch {
-            withFrameNanos { }
-            BassAnalysisScheduler.ensureScheduled(this@MainActivity)
-        }
-
         // Only connect PlaybackService eagerly when launched from an external audio VIEW intent.
         // Normal cold launches defer service binding past Frame 1 so UI opens immediately.
         if (!StartupLogic.shouldDeferPlaybackConnect(pendingExternalAudioUri != null)) {
@@ -231,6 +225,23 @@ private fun MeowMelodyRootApp(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
+
+    // A Compose LaunchedEffect has the Recomposer's MonotonicFrameClock. Activity lifecycleScope
+    // does not, so calling withFrameNanos from onCreate would throw IllegalStateException.
+    // Schedule idle analysis only after the first rendered frame and keep WorkManager failures
+    // non-fatal so optional background analysis can never crash app startup.
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        try {
+            withContext(Dispatchers.IO) {
+                BassAnalysisScheduler.ensureScheduled(context.applicationContext)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("MeowMelodyMain", "Idle bass analysis scheduling skipped", error)
+        }
+    }
 
     val audioPermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1294,21 +1305,31 @@ private fun MeowMelodyRootApp(
                 )
             }
 
-            // Music-reactive particles share the existing PCM/FFT engine. They are
-            // app-wide, pointer-transparent, and detached before the full-screen player opens.
-            AudioReactiveParticleOverlay(
-                visualizerEngine = container.visualizerEngine,
-                performanceProfile = performanceProfile,
-                visible = !showNowPlaying,
-                isPlaying = playbackMeta.isPlaying,
-                animationsEnabled = customization.animationSettings.enabled,
-                reducedMotion = customization.animationSettings.reducedMotion ||
-                    customization.globalBackground.reducedMotion,
-                onConsumerDemandChanged = { active ->
-                    container.playbackController.setAppParticlesConsumerActive(active)
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            // Audio-reactive particles are a Home-screen effect only. Do not compose them
+            // over Now Playing, Equalizer, Navigation Editor, More, or any other destination.
+            if (StartupLogic.shouldMountAudioReactiveParticles(
+                    isPlaying = playbackMeta.isPlaying,
+                    activeDestination = activeDestination,
+                    isNowPlayingVisible = showNowPlaying,
+                    isEqualizerVisible = showEqualizer,
+                    isNavigationEditorVisible = showNavEditor,
+                    isMoreSheetVisible = showMoreSheet
+                )
+            ) {
+                AudioReactiveParticleOverlay(
+                    visualizerEngine = container.visualizerEngine,
+                    performanceProfile = performanceProfile,
+                    visible = true,
+                    isPlaying = true,
+                    animationsEnabled = customization.animationSettings.enabled,
+                    reducedMotion = customization.animationSettings.reducedMotion ||
+                        customization.globalBackground.reducedMotion,
+                    onConsumerDemandChanged = { active ->
+                        container.playbackController.setAppParticlesConsumerActive(active)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             // Keep snowfall independent from playback and from the audio-reactive particle layer.
             // It remains visible on regular destinations only and keeps its existing behavior.
