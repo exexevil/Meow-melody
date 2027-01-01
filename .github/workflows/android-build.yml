@@ -176,7 +176,7 @@ jobs:
           cache-cleanup: on-success
 
       - name: Run unit tests and Android Lint
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --continue --no-daemon --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :baselineprofile:assemble --continue --no-daemon --stacktrace
 
       - name: Upload Unit Test, Lint and Gradle Reports
         if: always()

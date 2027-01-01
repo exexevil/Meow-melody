@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -44,6 +45,49 @@ data class LibraryDerivedState(
     val searchIndex: LibraryLogic.SearchIndex? = null,
     val isLoaded: Boolean = false
 )
+
+/**
+ * Reuses immutable domain Track objects across Room invalidations.
+ * Room remains the durable source of truth; this process-local cache only avoids
+ * rematerializing unchanged rows and evicts deleted rows after each snapshot.
+ */
+internal class LibraryTrackObjectCache {
+    private data class Snapshot(
+        val entity: TrackEntity,
+        val userMeta: TrackUserMetaEntity?,
+        val track: Track
+    )
+
+    private val snapshots = HashMap<Long, Snapshot>()
+
+    fun materialize(
+        entities: List<TrackEntity>,
+        userMetaById: Map<Long, TrackUserMetaEntity>
+    ): List<Track> {
+        val liveIds = HashSet<Long>(entities.size * 2 + 1)
+        val result = ArrayList<Track>(entities.size)
+
+        for (entity in entities) {
+            val meta = userMetaById[entity.id]
+            val previous = snapshots[entity.id]
+            val track = if (previous != null &&
+                previous.entity == entity &&
+                previous.userMeta == meta
+            ) {
+                previous.track
+            } else {
+                entity.toDomain(meta).also { updated ->
+                    snapshots[entity.id] = Snapshot(entity, meta, updated)
+                }
+            }
+            liveIds.add(entity.id)
+            result.add(track)
+        }
+
+        snapshots.keys.retainAll(liveIds)
+        return result
+    }
+}
 
 /**
  * Process-safe ViewModel with strict invalidation boundaries:
@@ -82,10 +126,11 @@ class LibraryViewModel(
     )
 
     private val cache = StructuralCache()
+    private val trackObjectCache = LibraryTrackObjectCache()
 
     val libraryState: StateFlow<LibraryDerivedState> = combine(
-        container.database.trackDao().observeAllTracks(),
-        container.database.trackDao().observeAllUserMeta()
+        container.database.trackDao().observeAllTracks().distinctUntilChanged(),
+        container.database.trackDao().observeAllUserMeta().distinctUntilChanged()
     ) { trackEntities, userMetaEntities ->
         val metaMap = HashMap<Long, TrackUserMetaEntity>(userMetaEntities.size * 2 + 1)
         var structuralMetaHash = 1
@@ -94,8 +139,10 @@ class LibraryViewModel(
         for (m in userMetaEntities) {
             metaMap[m.trackId] = m
             // Hash only fields that alter grouping / visibility / duplicate signature
+            // personalTags is used by SearchIndex, so changes must invalidate the index.
             if (m.isHidden || m.customTitle != null || m.customArtist != null ||
-                m.customAlbum != null || m.customGenre != null || m.customYear != null
+                m.customAlbum != null || m.customGenre != null || m.customYear != null ||
+                m.personalTags.isNotBlank()
             ) {
                 var h = m.trackId.hashCode()
                 h = 31 * h + if (m.isHidden) 1 else 0
@@ -104,6 +151,7 @@ class LibraryViewModel(
                 h = 31 * h + (m.customAlbum?.hashCode() ?: 0)
                 h = 31 * h + (m.customGenre?.hashCode() ?: 0)
                 h = 31 * h + (m.customYear ?: 0)
+                h = 31 * h + m.personalTags.hashCode()
                 structuralMetaHash = structuralMetaHash xor h
             }
             if (m.isFavorite) {
@@ -117,7 +165,9 @@ class LibraryViewModel(
             }
         }
 
-        val allTracks = trackEntities.map { it.toDomain(metaMap[it.id]) }
+        // Reuse unchanged Track instances when a single user's metadata row changes.
+        // This reduces allocation and garbage-collection pressure for large local libraries.
+        val allTracks = trackObjectCache.materialize(trackEntities, metaMap)
         val trackMap = HashMap<Long, Track>(allTracks.size * 2 + 1)
         for (t in allTracks) trackMap[t.id] = t
 

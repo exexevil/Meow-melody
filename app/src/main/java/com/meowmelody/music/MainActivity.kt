@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -251,6 +252,10 @@ private fun MeowMelodyRootApp(
 
     // Lifecycle-aware, background-computed library state with strict invalidation boundaries
     val library by libraryViewModel.libraryState.collectAsStateWithLifecycle()
+
+    // Report fully drawn only once the persisted Room snapshot is ready for the first usable
+    // screen. When permission is absent, the permission-request screen is already interactive.
+    ReportDrawnWhen { !hasAudioPermission || library.isLoaded }
     val playlists by libraryViewModel.playlistsState.collectAsStateWithLifecycle()
     val excludedFolders by libraryViewModel.excludedFoldersState.collectAsStateWithLifecycle()
     val recentSearches by libraryViewModel.searchHistoryState.collectAsStateWithLifecycle()
@@ -1016,7 +1021,8 @@ private fun MeowMelodyRootApp(
                                 if (inPrimary) {
                                     HorizontalPager(
                                         state = pagerState,
-                                        beyondViewportPageCount = 1,
+                                        // Defer neighbouring pages until the user navigates.
+                                        beyondViewportPageCount = 0,
                                         userScrollEnabled = customization.navConfig.swipeNavigationEnabled,
                                         modifier = Modifier.fillMaxSize()
                                     ) { page ->
