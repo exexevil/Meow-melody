@@ -75,7 +75,7 @@ class LibraryViewModel(
         var structuralMetaHash: Int = 0,
         var trackEntitiesById: Map<Long, TrackEntity> = emptyMap(),
         var metaById: Map<Long, TrackUserMetaEntity> = emptyMap(),
-        val trackMap: MutableMap<Long, Track> = HashMap(),
+        var trackMap: Map<Long, Track> = emptyMap(),
         var catalogRevision: Long = 0L,
         var visibleTracks: List<Track> = emptyList(),
         var albums: List<Album> = emptyList(),
@@ -136,9 +136,8 @@ class LibraryViewModel(
             cache.trackEntitiesRef = trackEntities
             cache.structuralMetaHash = structuralMetaHash
             cache.trackEntitiesById = trackEntities.associateBy { it.id }
-            cache.trackMap.clear()
-            trackEntities.forEach { entity ->
-                cache.trackMap[entity.id] = entity.toDomain(metaMap[entity.id])
+            cache.trackMap = trackEntities.associate { entity ->
+                entity.id to entity.toDomain(metaMap[entity.id])
             }
             cache.metaById = metaMap
             cache.catalogRevision++
@@ -153,10 +152,14 @@ class LibraryViewModel(
                 if (trackId !in metaMap) changedMetaIds.add(trackId)
             }
             if (changedMetaIds.isNotEmpty()) {
+                val updatedTrackMap = HashMap(cache.trackMap)
                 for (trackId in changedMetaIds) {
                     val entity = cache.trackEntitiesById[trackId] ?: continue
-                    cache.trackMap[trackId] = entity.toDomain(metaMap[trackId])
+                    updatedTrackMap[trackId] = entity.toDomain(metaMap[trackId])
                 }
+                // Publish an immutable snapshot: PlaybackController reads this map on Main
+                // while Room emissions are processed on Dispatchers.Default.
+                cache.trackMap = updatedTrackMap
                 cache.metaById = metaMap
                 cache.catalogRevision++
             }
@@ -165,7 +168,7 @@ class LibraryViewModel(
         // Reuse cached domain objects. The list container is cheap to refresh, but
         // mapping every database row into a new Track object on each metadata update is not.
         val allTracks = trackEntities.mapNotNull { entity -> cache.trackMap[entity.id] }
-        val trackMap: Map<Long, Track> = cache.trackMap
+        val trackMap = cache.trackMap
 
         val visibleTracks = if (structuralChanged) {
             val visible = allTracks.filterNot { it.isHidden }
