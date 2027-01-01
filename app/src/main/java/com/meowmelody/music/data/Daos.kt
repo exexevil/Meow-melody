@@ -44,17 +44,17 @@ interface TrackDao {
         WHERE COALESCE(meta.isHidden, 0) = 0
         ORDER BY
             CASE WHEN :sortField = 'TITLE' AND :ascending = 1
-                THEN COALESCE(NULLIF(meta.customTitle, ''), tracks.title) END COLLATE NOCASE ASC,
+                THEN COALESCE(NULLIF(TRIM(meta.customTitle), ''), tracks.title) END COLLATE NOCASE ASC,
             CASE WHEN :sortField = 'TITLE' AND :ascending = 0
-                THEN COALESCE(NULLIF(meta.customTitle, ''), tracks.title) END COLLATE NOCASE DESC,
+                THEN COALESCE(NULLIF(TRIM(meta.customTitle), ''), tracks.title) END COLLATE NOCASE DESC,
             CASE WHEN :sortField = 'ARTIST' AND :ascending = 1
-                THEN COALESCE(NULLIF(meta.customArtist, ''), tracks.artist) END COLLATE NOCASE ASC,
+                THEN COALESCE(NULLIF(TRIM(meta.customArtist), ''), tracks.artist) END COLLATE NOCASE ASC,
             CASE WHEN :sortField = 'ARTIST' AND :ascending = 0
-                THEN COALESCE(NULLIF(meta.customArtist, ''), tracks.artist) END COLLATE NOCASE DESC,
+                THEN COALESCE(NULLIF(TRIM(meta.customArtist), ''), tracks.artist) END COLLATE NOCASE DESC,
             CASE WHEN :sortField = 'ALBUM' AND :ascending = 1
-                THEN COALESCE(NULLIF(meta.customAlbum, ''), tracks.album) END COLLATE NOCASE ASC,
+                THEN COALESCE(NULLIF(TRIM(meta.customAlbum), ''), tracks.album) END COLLATE NOCASE ASC,
             CASE WHEN :sortField = 'ALBUM' AND :ascending = 0
-                THEN COALESCE(NULLIF(meta.customAlbum, ''), tracks.album) END COLLATE NOCASE DESC,
+                THEN COALESCE(NULLIF(TRIM(meta.customAlbum), ''), tracks.album) END COLLATE NOCASE DESC,
             CASE WHEN :sortField = 'ALBUM' AND :ascending = 1 THEN tracks.discNumber END ASC,
             CASE WHEN :sortField = 'ALBUM' AND :ascending = 0 THEN tracks.discNumber END DESC,
             CASE WHEN :sortField = 'ALBUM' AND :ascending = 1 THEN tracks.trackNumber END ASC,
