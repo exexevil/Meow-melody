@@ -1294,12 +1294,20 @@ private fun MeowMelodyRootApp(
                 )
             }
 
-            // Music-reactive particles share the existing PCM/FFT engine. They are
-            // app-wide, pointer-transparent, and detached before the full-screen player opens.
+            // Keep the particle layer exclusive to Home. Full-screen playback, EQ, other
+            // destinations, and blocking navigation/dialog surfaces must not display it.
+            val showAudioReactiveParticles = activeDestination == NavDestinationId.HOME &&
+                !showNowPlaying &&
+                !showEqualizer &&
+                !showMoreSheet &&
+                !showNavEditor &&
+                trackForPlaylist == null &&
+                trackForMetadata == null
+
             AudioReactiveParticleOverlay(
                 visualizerEngine = container.visualizerEngine,
                 performanceProfile = performanceProfile,
-                visible = !showNowPlaying,
+                visible = showAudioReactiveParticles,
                 isPlaying = playbackMeta.isPlaying,
                 animationsEnabled = customization.animationSettings.enabled,
                 reducedMotion = customization.animationSettings.reducedMotion ||
