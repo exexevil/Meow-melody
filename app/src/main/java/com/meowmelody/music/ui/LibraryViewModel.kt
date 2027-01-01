@@ -76,7 +76,7 @@ class LibraryViewModel(
         var structuralMetaHash: Int = 0,
         var trackEntitiesById: Map<Long, TrackEntity> = emptyMap(),
         var metaById: Map<Long, TrackUserMetaEntity> = emptyMap(),
-        val trackMap: ConcurrentHashMap<Long, Track> = ConcurrentHashMap(),
+        var trackMap: ConcurrentHashMap<Long, Track> = ConcurrentHashMap(),
         var catalogRevision: Long = 0L,
         var visibleTracks: List<Track> = emptyList(),
         var albums: List<Album> = emptyList(),
