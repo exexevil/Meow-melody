@@ -170,12 +170,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Schedule idle analysis only after the first UI frame, keeping cold-start work minimal.
-        lifecycleScope.launch {
-            withFrameNanos { }
-            BassAnalysisScheduler.ensureScheduled(this@MainActivity)
-        }
-
         // Only connect PlaybackService eagerly when launched from an external audio VIEW intent.
         // Normal cold launches defer service binding past Frame 1 so UI opens immediately.
         if (!StartupLogic.shouldDeferPlaybackConnect(pendingExternalAudioUri != null)) {
@@ -183,6 +177,13 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            // LaunchedEffect inherits the window's Compose MonotonicFrameClock.
+            // Defer WorkManager setup until Compose has presented its first frame.
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                BassAnalysisScheduler.ensureScheduled(applicationContext)
+            }
+
             val customization by container.preferences.customizationFlow.collectAsStateWithLifecycle(
                 initialValue = initialCustomization
             )
