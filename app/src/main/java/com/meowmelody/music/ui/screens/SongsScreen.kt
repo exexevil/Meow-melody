@@ -82,7 +82,7 @@ fun SongsScreen(
     onToggleFavorite: (Track) -> Unit,
     onPlayNext: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
-    onAddToPlaylist: (Track) -> Unit,
+    onAddToPlaylist: (List<Track>) -> Unit,
     onEditMetadata: (Track) -> Unit,
     onToggleHide: (Track) -> Unit
 ) {
@@ -160,7 +160,7 @@ fun SongsScreen(
                         )
                         IconButton(onClick = {
                             val chosen = sorted.filter { it.id in selectedIds }
-                            chosen.firstOrNull()?.let(onAddToPlaylist)
+                            if (chosen.isNotEmpty()) onAddToPlaylist(chosen)
                             selectedIds = emptySet()
                         }) {
                             Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add selected to playlist")
@@ -286,7 +286,7 @@ fun SongsScreen(
                             onToggleFavorite = { onToggleFavorite(track) },
                             onPlayNext = { onPlayNext(track) },
                             onAddToQueue = { onAddToQueue(listOf(track)) },
-                            onAddToPlaylist = { onAddToPlaylist(track) },
+                            onAddToPlaylist = { onAddToPlaylist(listOf(track)) },
                             onEditMetadata = { onEditMetadata(track) },
                             onToggleHide = { onToggleHide(track) }
                         )
