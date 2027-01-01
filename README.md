@@ -79,3 +79,25 @@ chmod +x gradlew
 ./gradlew :app:lintDebug
 ./gradlew :app:assembleDebug
 ```
+
+
+## Performance architecture and verification
+
+The local Room database remains the source of truth. The Songs screen reads visible, sorted rows through a Room PagingSource and Paging Compose. Home, album, artist, search, AI, and playback features continue to use the shared in-memory catalog to preserve their existing behavior. Pages use 60 rows, a 90-row initial load, an 18-row prefetch distance, and placeholders so absolute positions remain available for the alphabet rail and saved-song scroll anchor.
+
+Library metadata updates reuse unchanged Track objects. Only tracks whose user metadata changed are remapped, and PlaybackController retains the ViewModel-owned catalog map rather than rebuilding a second full map after every metadata emission. Songs sorting used by the alphabet index and scroll restoration now runs on Dispatchers.Default.
+
+### Baseline Profile and Macrobenchmark
+
+The baselineprofile test module contains a startup/navigation profile journey and Macrobenchmark scenarios for cold startup and Songs navigation/scroll frame timing.
+
+On an Android 13 (API 33) or later device or emulator, connect it with USB debugging enabled and run:
+
+```bash
+./gradlew :app:generateReleaseBaselineProfile
+./gradlew :baselineprofile:connectedDebugAndroidTest
+```
+
+The first command records a release Baseline Profile from the startup/navigation journey. Commit the generated rules from app/src/main/generated/baselineProfiles/ so release builds can package them. The second command runs the Macrobenchmark scenarios. Use a physical phone for meaningful speed comparisons; emulator timing is useful for regression checks but is not representative of a user's device.
+
+Record median timeToInitialDisplayMs and timeToFullDisplayMs, plus frame timing P50/P90/P95/P99. Compare builds with and without the profile under the same device, Android version, battery/thermal state, and library contents. A successful compile alone does not prove a runtime speedup.
