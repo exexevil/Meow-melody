@@ -1092,8 +1092,22 @@ private fun MeowMelodyRootApp(
                                 if (playbackMeta.currentTrack?.id == target.id) {
                                     if (remote != null) {
                                         currentLyrics = remote
+                                        onlineLyricsAlternatives = emptyList()
                                     } else {
-                                        statusMessage = "No online lyrics were found or the service is temporarily unavailable."
+                                        // Exact title lookup failed or was ambiguous. Offer user-selectable
+                                        // title-based alternatives rather than applying a guessed version.
+                                        onlineLyricsSearchLoading = true
+                                        val alternatives = runCatching {
+                                            container.lyricsRepository.searchOnlineLyrics(target)
+                                        }.getOrDefault(emptyList())
+                                        onlineLyricsSearchLoading = false
+
+                                        if (playbackMeta.currentTrack?.id == target.id) {
+                                            onlineLyricsAlternatives = alternatives
+                                            if (alternatives.isEmpty()) {
+                                                statusMessage = "No exact title match or alternative lyrics are currently available."
+                                            }
+                                        }
                                     }
                                 }
                                 if (onlineLyricsLoadingForTrackId == target.id) {
