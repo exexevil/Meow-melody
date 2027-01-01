@@ -520,7 +520,7 @@ class PlaybackService : MediaLibraryService() {
                 .build()
         }
 
-        visualizerEngine.setOffloadActive(!visualizerNeedsPcm)
+        visualizerEngine.setOffloadActive(!pcmProcessingRequired)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
