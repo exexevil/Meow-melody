@@ -70,6 +70,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private data class SongsSortResult(
+    val tracks: List<Track> = emptyList(),
+    val indexByTrackId: Map<Long, Int> = emptyMap(),
+    val alphabetJumpMap: Map<Char, Int> = emptyMap()
+)
+
 /**
  * Re-engineered native Songs library view.
  *
@@ -108,37 +114,41 @@ fun SongsScreen(
 
     val pagedItems = pagedTracks.collectAsLazyPagingItems()
 
-    // Run full-list ordering off the UI thread. The ordered list is retained for playback,
-    // alphabet jumps, and stable-ID restoration; visible rows are fetched from Room pages.
-    var sorted by remember { mutableStateOf(emptyList<Track>()) }
+    // Sort and build all large lookup structures off the UI thread. Row rendering and
+    // click handlers then use O(1) track-ID indexes instead of rescanning the whole library.
+    var sortResult by remember { mutableStateOf(SongsSortResult()) }
     LaunchedEffect(tracks, sortOrder) {
-        sorted = emptyList()
-        sorted = withContext(Dispatchers.Default) {
-            LibraryLogic.sortTracks(tracks, sortOrder)
-        }
-    }
+        sortResult = SongsSortResult()
+        sortResult = withContext(Dispatchers.Default) {
+            val ordered = LibraryLogic.sortTracks(tracks, sortOrder)
+            val indexes = HashMap<Long, Int>(ordered.size * 2)
+            ordered.forEachIndexed { index, track -> indexes[track.id] = index }
 
-    // O(1) index lookup map for alphabetical jump rail
-    val alphabetJumpMap = remember(sorted, sortOrder.field) {
-        if (sortOrder.field != SortField.TITLE || sorted.size <= 20) {
-            emptyMap()
-        } else {
-            val map = linkedMapOf<Char, Int>()
-            for (i in sorted.indices) {
-                val ch = sorted[i].title.firstOrNull()?.uppercaseChar() ?: continue
-                if (ch !in map) map[ch] = i
+            val alphabet = if (sortOrder.field != SortField.TITLE || ordered.size <= 20) {
+                emptyMap()
+            } else {
+                val firstIndexByLetter = HashMap<Char, Int>()
+                ordered.forEachIndexed { index, track ->
+                    val letter = track.title.firstOrNull()?.uppercaseChar() ?: return@forEachIndexed
+                    if (letter !in firstIndexByLetter) firstIndexByLetter[letter] = index
+                }
+                firstIndexByLetter.toSortedMap()
             }
-            map.entries.sortedBy { it.key }.associate { it.key to it.value }
+            SongsSortResult(
+                tracks = ordered,
+                indexByTrackId = indexes,
+                alphabetJumpMap = alphabet
+            )
         }
     }
+    val sorted = sortResult.tracks
+    val alphabetJumpMap = sortResult.alphabetJumpMap
 
-    // Restore sensible position anchored by stable track ID after sort changes
-    LaunchedEffect(sortOrder, sorted) {
+    // Restore the stable track ID in O(1) using the lookup built on Dispatchers.Default.
+    LaunchedEffect(sortOrder, sortResult.indexByTrackId) {
         val anchor = savedScrollTrackId ?: return@LaunchedEffect
-        val targetIdx = sorted.indexOfFirst { it.id == anchor }
-        if (targetIdx >= 0 && targetIdx < pagedItems.itemCount) {
-            listState.scrollToItem(targetIdx)
-        }
+        val targetIdx = sortResult.indexByTrackId[anchor] ?: return@LaunchedEffect
+        if (targetIdx < pagedItems.itemCount) listState.scrollToItem(targetIdx)
     }
 
     // Persist the stable track ID at the first visible absolute paging position.
@@ -340,7 +350,7 @@ fun SongsScreen(
                                     if (multiSelectActive) {
                                         selectedIds = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id
                                     } else {
-                                        val readyIndex = sorted.indexOfFirst { it.id == track.id }
+                                        val readyIndex = sortResult.indexByTrackId[track.id] ?: -1
                                         if (readyIndex >= 0) {
                                             onPlayTracks(sorted, readyIndex, false)
                                         } else {
