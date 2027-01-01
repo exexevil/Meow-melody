@@ -7,11 +7,11 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   release-apk:
-    name: Build Signed Release APK
+    name: Build, Verify & Publish Release APK
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -49,7 +49,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          # Do not request the removed legacy SDK package "tools".
           packages: platform-tools
           accept-android-sdk-licenses: true
 
@@ -125,10 +124,27 @@ jobs:
             unzip -t "$apk" | tail -n 2
           done
 
-      - name: Upload Release APK
+      - name: Upload Release APK artifact
         uses: actions/upload-artifact@v7
         with:
           name: Meow-Melody-release-apk
           path: app/build/outputs/apk/release/*.apk
           retention-days: 30
           if-no-files-found: error
+
+      - name: Publish GitHub Release and attach APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APK_FILES=(app/build/outputs/apk/release/*.apk)
+          if [ ${#APK_FILES[@]} -eq 0 ]; then
+            echo "ERROR: Refusing to publish a release without an APK."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" "${APK_FILES[@]}" \
+            --verify-tag \
+            --title "Meow Melody $GITHUB_REF_NAME" \
+            --generate-notes
