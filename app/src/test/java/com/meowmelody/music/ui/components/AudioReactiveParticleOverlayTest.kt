@@ -80,9 +80,16 @@ class AudioReactiveParticleOverlayTest {
     }
 
     @Test
-    fun particlesStopWhenFullscreenPlayerOrPlaybackIsInactive() {
+    fun particlesKeepMovingWhilePausedButReleaseTheAudioConsumer() {
+        val paused = resolve(isPlaying = false)
+        assertTrue(paused.shouldAnimate)
+        assertFalse(paused.shouldConsumeAudio)
+
+        val playing = resolve(isPlaying = true)
+        assertTrue(playing.shouldAnimate)
+        assertTrue(playing.shouldConsumeAudio)
+
         assertFalse(resolve(visible = false).shouldAnimate)
-        assertFalse(resolve(isPlaying = false).shouldAnimate)
         assertFalse(resolve(isForeground = false).shouldAnimate)
     }
 
