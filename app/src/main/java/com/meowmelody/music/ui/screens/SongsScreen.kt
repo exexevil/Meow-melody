@@ -38,6 +38,7 @@ import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -292,6 +293,15 @@ fun SongsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            } else if (pagedItems.itemCount == 0 && pagedItems.loadState.refresh is LoadState.Error) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text("Couldn't load songs", color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { pagedItems.retry() }) { Text("Retry") }
+                }
             } else if (pagedItems.itemCount == 0) {
                 EmptyStateView(
                     title = "No songs in library",
@@ -356,12 +366,12 @@ fun SongsScreen(
 
                     if (pagedItems.loadState.append is LoadState.Error) {
                         item(key = "songs_append_error") {
-                            Text(
-                                text = "Couldn't load more songs. Reopen Songs to retry.",
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.padding(16.dp)
-                            )
+                            TextButton(
+                                onClick = { pagedItems.retry() },
+                                modifier = Modifier.padding(8.dp)
+                            ) {
+                                Text("Couldn't load more songs. Tap to retry.")
+                            }
                         }
                     }
                 }
