@@ -79,6 +79,7 @@ import com.meowmelody.music.domain.RepeatMode as PlayerRepeatMode
 import com.meowmelody.music.domain.SleepTimerMode
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.TrackLyrics
+import com.meowmelody.music.library.OnlineLyricsCandidate
 import com.meowmelody.music.ui.components.ArtworkImage
 import com.meowmelody.music.ui.components.CustomSeekBar
 import com.meowmelody.music.ui.components.KawaiiCatMascot
@@ -126,6 +127,10 @@ fun KawaiiNowPlayingContent(
     onToggleLyrics: () -> Unit,
     onFetchOnlineLyrics: () -> Unit,
     isOnlineLyricsLoading: Boolean,
+    onSearchOnlineAlternatives: () -> Unit,
+    onlineLyricsAlternatives: List<OnlineLyricsCandidate>,
+    isSearchingOnlineAlternatives: Boolean,
+    onSelectOnlineAlternative: (OnlineLyricsCandidate) -> Unit,
     onEditLyrics: () -> Unit,
     onImportLyrics: () -> Unit,
     onAdjustLyricsOffset: (Long, Long) -> Unit,
@@ -307,7 +312,11 @@ fun KawaiiNowPlayingContent(
                                 onImport = onImportLyrics,
                                 onFindOnline = onFetchOnlineLyrics,
                                 isOnlineLoading = isOnlineLyricsLoading,
-                                onAdjustOffset = { delta -> onAdjustLyricsOffset(track.id, delta) }
+                                onAdjustOffset = { delta -> onAdjustLyricsOffset(track.id, delta) },
+                                onSearchAlternatives = onSearchOnlineAlternatives,
+                                searchResults = onlineLyricsAlternatives,
+                                isSearchingAlternatives = isSearchingOnlineAlternatives,
+                                onSelectAlternative = onSelectOnlineAlternative
                             )
                         }
                     } else {
