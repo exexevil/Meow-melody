@@ -79,3 +79,76 @@ chmod +x gradlew
 ./gradlew :app:lintDebug
 ./gradlew :app:assembleDebug
 ```
+
+
+## Performance architecture and verification
+
+The local Room database remains the source of truth. The Songs screen reads visible, sorted rows through a Room PagingSource and Paging Compose. Home, album, artist, search, AI, and playback features continue to use the shared in-memory catalog to preserve their existing behavior. Pages use 60 rows, a 90-row initial load, an 18-row prefetch distance, and placeholders so absolute positions remain available for the alphabet rail and saved-song scroll anchor.
+
+Library metadata updates reuse unchanged Track objects. Only tracks whose user metadata changed are remapped, and PlaybackController retains the ViewModel-owned catalog map rather than rebuilding a second full map after every metadata emission. Songs sorting used by the alphabet index and scroll restoration now runs on Dispatchers.Default.
+
+### Baseline Profile and Macrobenchmark
+
+The baselineprofile test module contains a startup/navigation profile journey and Macrobenchmark scenarios for cold startup and Songs navigation/scroll frame timing.
+
+The profile producer is configured with a Gradle-managed Pixel 6 / API 33 emulator, so the profile can be generated in CI without a USB-connected phone:
+
+```bash
+./gradlew :app:generateReleaseBaselineProfile -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile
+```
+
+This filters the instrumentation run to BaselineProfileRule tests only. With `saveInSrc = true`, generated `baseline-prof.txt` and `startup-prof.txt` rules are saved under `app/src/release/generated/baselineProfiles/`; the trusted same-repository PR workflow commits every generated `.txt` rule to its branch. CI then assembles a Release APK and verifies that `assets/dexopt/baseline.prof` is packaged.
+
+For an emulator-only CI smoke/regression run, the workflow runs:
+
+```bash
+./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.meowmelody.music.baselineprofile.MeowMelodyMacrobenchmark \
+  -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
+```
+
+The EMULATOR suppression only permits the test to run; it does not make emulator timing representative of a real phone. For actual performance comparisons, connect a physical Android device and run `:baselineprofile:connectedBenchmarkReleaseAndroidTest` without the EMULATOR suppression. Compare median `timeToInitialDisplayMs` and `timeToFullDisplayMs`, plus frame timing P50/P90/P95/P99, on the same device, Android version, battery/thermal state, and library contents.
+
+Record median timeToInitialDisplayMs and timeToFullDisplayMs, plus frame timing P50/P90/P95/P99. Compare builds with and without the profile under the same device, Android version, battery/thermal state, and library contents. A successful compile alone does not prove a runtime speedup.
+
+## Automated CI/CD, Security & Dependency Maintenance
+
+The repository keeps the existing Debug APK workflow and the Baseline Profile / Macrobenchmark tooling. Additional workflows provide security scanning, dependency visibility, emulator smoke testing, and tagged releases:
+
+- `.github/workflows/android-build.yml` — unit tests, lint, debug APK, and the existing API 33 managed-device Baseline Profile / Macrobenchmark journeys.
+- `.github/workflows/android-emulator-tests.yml` — installs and launches the debug app on an Android 15 (API 35) Pixel 6 emulator and runs `:app:connectedDebugAndroidTest`.
+- `.github/workflows/codeql.yml` — scheduled and push / pull-request CodeQL analysis for Kotlin/Java and GitHub Actions workflow code.
+- `.github/workflows/dependency-graph.yml` — resolves Gradle dependencies and submits a dependency graph on main-branch pushes; it can also be run manually.
+- `.github/workflows/android-release.yml` — builds and verifies the release APK. Pushing a `v*` tag also publishes a GitHub Release and attaches the generated APK. Manual dispatch builds and uploads an artifact without creating a release.
+- `.github/dependabot.yml` — weekly Gradle / version-catalog / wrapper and GitHub Actions update pull requests.
+
+### One-time repository security settings
+
+Open **Settings → Advanced Security → Code security and analysis** (the exact menu label may vary) and verify that **Dependency graph**, **Dependabot alerts**, and **Dependabot security updates** are enabled. The dependency-submission workflow needs the repository's dependency graph feature and the workflow token's `contents: write` permission. The workflow requests only that permission for its own job.
+
+CodeQL results are uploaded to **Security → Code scanning**. The repository is public, which is eligible for GitHub's public-repository code scanning. If CodeQL default setup is already enabled, use only one CodeQL setup mode; do not configure default and advanced workflow setup simultaneously.
+
+### Release publishing
+
+Create and push a version tag after the changes are merged to the release branch:
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+The release workflow verifies the APK before publishing it. A configured Android keystore produces a signed APK; if no signing secrets are configured, the workflow deliberately produces an unsigned release APK and clearly reports that state. For installable updates over an existing signed installation, keep using the same keystore and signing identity across releases.
+
+Required signing secrets (optional for unsigned release builds):
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+The existing Supabase build secrets remain required by the release workflow: `SUPABASE_URL` and `SUPABASE_ANON_KEY`. Never store a Supabase service-role / secret key in Git or an APK.
+
+### Emulator testing vs. performance measurement
+
+The API 35 emulator workflow is a functional smoke test: it checks that the installed app's main activity launches and remains alive. The separate Baseline Profile / Macrobenchmark journeys currently run on a Gradle-managed API 33 emulator and exercise cold startup, Songs navigation, and scrolling. Emulator timings are CI regression signals only; they are not claims about real-device performance. Use a physical Android device for final performance comparisons.
+

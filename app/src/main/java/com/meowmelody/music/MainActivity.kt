@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -129,7 +130,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class MainActivity : ComponentActivity() {
 
     private companion object {
-        const val TAG = "MeowMelodyMain"
+        const val TAG = "MainActivity"
     }
 
     private var pendingExternalAudioUri: Uri? = null
@@ -144,27 +145,22 @@ class MainActivity : ComponentActivity() {
         }
 
         val container = (application as MeowMelodyApp).container
-
-        // OAuth callbacks must be consumed immediately, but the repository now ignores
-        // ordinary launcher/audio intents without constructing the optional Supabase client.
         container.cloudAccount.handleDeepLink(intent)
-
-        // Cloud account refresh and WorkManager scheduling are optional startup work.
-        // Wait until the first frame so network/auth setup cannot delay the player UI.
-        lifecycleScope.launch {
-            withFrameNanos { }
-            try {
-                withContext(Dispatchers.IO) {
+        // Post optional cloud/account work after the first frame callback. Do not use
+        // Compose's withFrameNanos from lifecycleScope: it has no Compose frame clock.
+        window.decorView.postOnAnimation {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
                     container.cloudAccount.refresh()
                     if (container.cloudAccount.state.value.email != null) {
-                        runCatching { CloudSyncScheduler.schedule(this@MainActivity) }
+                        runCatching { CloudSyncScheduler.schedule(applicationContext) }
                             .onFailure { Log.w(TAG, "Unable to schedule optional cloud sync", it) }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TAG, "Optional cloud account refresh failed; offline playback remains available", error)
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w(TAG, "Optional cloud account refresh failed; offline playback remains available", error)
             }
         }
         var isCustomizationReady by mutableStateOf(false)
@@ -182,12 +178,6 @@ class MainActivity : ComponentActivity() {
                 if (hydrated != null) {
                     initialCustomization = hydrated
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                // A transient DataStore read failure should fall back to defaults rather
-                // than leave startup hydration as an uncaught Activity-scope exception.
-                Log.w(TAG, "Could not hydrate saved appearance; using defaults", error)
             } finally {
                 isCustomizationReady = true
             }
@@ -254,7 +244,6 @@ private fun MeowMelodyRootApp(
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
     val cloudAccount by container.cloudAccount.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { container.cloudAccount.refresh() }
 
 
     val audioPermission = remember {
@@ -282,6 +271,9 @@ private fun MeowMelodyRootApp(
 
     // Lifecycle-aware, background-computed library state with strict invalidation boundaries
     val library by libraryViewModel.libraryState.collectAsStateWithLifecycle()
+    // Give Macrobenchmark and ART a meaningful fully-drawn signal once the cached library
+    // is ready, or immediately when the permission screen itself is usable.
+    ReportDrawnWhen { library.isLoaded || !hasAudioPermission }
     val playlists by libraryViewModel.playlistsState.collectAsStateWithLifecycle()
     val excludedFolders by libraryViewModel.excludedFoldersState.collectAsStateWithLifecycle()
     val recentSearches by libraryViewModel.searchHistoryState.collectAsStateWithLifecycle()
@@ -327,9 +319,9 @@ private fun MeowMelodyRootApp(
         eqProfiles.firstOrNull { it.id == activeEqId } ?: eqProfiles.firstOrNull() ?: EqualizerProfile()
     }
 
-    // Keep PlaybackController catalog synced whenever visible tracks change
-    LaunchedEffect(library.allTracks) {
-        container.playbackController.updateTrackCatalog(library.allTracks)
+    // The ViewModel mutates its stable catalog map only when rows change.
+    LaunchedEffect(library.catalogRevision) {
+        container.playbackController.updateTrackCatalog(library.trackMap)
     }
 
     // Keep exactly one tonal-processing path active: app EQ or hidden default enhancement.
@@ -623,6 +615,8 @@ private fun MeowMelodyRootApp(
             )
             NavDestinationId.SONGS -> SongsScreen(
                 tracks = library.visibleTracks,
+                pagedTracks = libraryViewModel.pagedSongs,
+                trackMap = library.trackMap,
                 currentTrackId = playbackMeta.currentTrack?.id,
                 sortOrder = songSort,
                 isLibraryLoaded = library.isLoaded,

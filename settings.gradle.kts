@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "MeowMelody"
-include(":app")
+include(":app", ":baselineprofile")

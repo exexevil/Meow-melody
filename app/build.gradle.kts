@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 fun quotedBuildConfig(value: String): String = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
@@ -106,6 +107,14 @@ composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
+baselineProfile {
+    // Profile collection is an explicit performance-CI task, never an implicit
+    // dependency of normal APK assembly. This keeps APK builds emulator-free.
+    automaticGenerationDuringBuild = false
+    // Keep generated rules in src/<variant>/generated/baselineProfiles.
+    saveInSrc = true
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
@@ -133,6 +142,7 @@ dependencies {
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
+    implementation(libs.androidx.room.paging)
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.androidx.datastore.preferences)
@@ -140,6 +150,9 @@ dependencies {
     implementation(libs.androidx.palette.ktx)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.paging.runtime)
+    implementation(libs.androidx.paging.compose)
+    baselineProfile(project(":baselineprofile"))
     implementation(platform(libs.supabase.bom))
     implementation(libs.supabase.auth)
 

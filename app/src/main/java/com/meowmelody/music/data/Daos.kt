@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.paging.PagingSource
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -32,6 +33,54 @@ interface TrackDao {
         LIMIT :limit OFFSET :offset
     """)
     suspend fun getVisibleTracksPage(limit: Int, offset: Int): List<TrackEntity>
+
+    /**
+     * Room PagingSource for Songs. The user metadata join keeps hidden tracks filtered
+     * and custom title/artist/album/year values aligned with the full library sort behavior.
+     */
+    @Query("""
+        SELECT tracks.* FROM tracks
+        LEFT JOIN track_metadata_override AS meta ON meta.trackId = tracks.id
+        WHERE COALESCE(meta.isHidden, 0) = 0
+        ORDER BY
+            CASE WHEN :sortField = 'TITLE' AND :ascending = 1
+                THEN COALESCE(NULLIF(TRIM(meta.customTitle), ''), tracks.title) END COLLATE NOCASE ASC,
+            CASE WHEN :sortField = 'TITLE' AND :ascending = 0
+                THEN COALESCE(NULLIF(TRIM(meta.customTitle), ''), tracks.title) END COLLATE NOCASE DESC,
+            CASE WHEN :sortField = 'ARTIST' AND :ascending = 1
+                THEN COALESCE(NULLIF(TRIM(meta.customArtist), ''), tracks.artist) END COLLATE NOCASE ASC,
+            CASE WHEN :sortField = 'ARTIST' AND :ascending = 0
+                THEN COALESCE(NULLIF(TRIM(meta.customArtist), ''), tracks.artist) END COLLATE NOCASE DESC,
+            CASE WHEN :sortField = 'ALBUM' AND :ascending = 1
+                THEN COALESCE(NULLIF(TRIM(meta.customAlbum), ''), tracks.album) END COLLATE NOCASE ASC,
+            CASE WHEN :sortField = 'ALBUM' AND :ascending = 0
+                THEN COALESCE(NULLIF(TRIM(meta.customAlbum), ''), tracks.album) END COLLATE NOCASE DESC,
+            CASE WHEN :sortField = 'ALBUM' AND :ascending = 1 THEN tracks.discNumber END ASC,
+            CASE WHEN :sortField = 'ALBUM' AND :ascending = 0 THEN tracks.discNumber END DESC,
+            CASE WHEN :sortField = 'ALBUM' AND :ascending = 1 THEN tracks.trackNumber END ASC,
+            CASE WHEN :sortField = 'ALBUM' AND :ascending = 0 THEN tracks.trackNumber END DESC,
+            CASE WHEN :sortField = 'DURATION' AND :ascending = 1 THEN tracks.durationMs END ASC,
+            CASE WHEN :sortField = 'DURATION' AND :ascending = 0 THEN tracks.durationMs END DESC,
+            CASE WHEN :sortField = 'YEAR' AND :ascending = 1 THEN COALESCE(meta.customYear, tracks.year) END ASC,
+            CASE WHEN :sortField = 'YEAR' AND :ascending = 0 THEN COALESCE(meta.customYear, tracks.year) END DESC,
+            CASE WHEN :sortField = 'DATE_ADDED' AND :ascending = 1 THEN tracks.dateAddedSec END ASC,
+            CASE WHEN :sortField = 'DATE_ADDED' AND :ascending = 0 THEN tracks.dateAddedSec END DESC,
+            CASE WHEN :sortField = 'DATE_MODIFIED' AND :ascending = 1 THEN tracks.dateModifiedSec END ASC,
+            CASE WHEN :sortField = 'DATE_MODIFIED' AND :ascending = 0 THEN tracks.dateModifiedSec END DESC,
+            CASE WHEN :sortField = 'PLAY_COUNT' AND :ascending = 1 THEN COALESCE(meta.playCount, 0) END ASC,
+            CASE WHEN :sortField = 'PLAY_COUNT' AND :ascending = 0 THEN COALESCE(meta.playCount, 0) END DESC,
+            CASE WHEN :sortField = 'TRACK_NUMBER' AND :ascending = 1 THEN tracks.discNumber END ASC,
+            CASE WHEN :sortField = 'TRACK_NUMBER' AND :ascending = 0 THEN tracks.discNumber END DESC,
+            CASE WHEN :sortField = 'TRACK_NUMBER' AND :ascending = 1 THEN tracks.trackNumber END ASC,
+            CASE WHEN :sortField = 'TRACK_NUMBER' AND :ascending = 0 THEN tracks.trackNumber END DESC,
+            CASE WHEN :sortField = 'FILE_SIZE' AND :ascending = 1 THEN tracks.sizeBytes END ASC,
+            CASE WHEN :sortField = 'FILE_SIZE' AND :ascending = 0 THEN tracks.sizeBytes END DESC,
+            tracks.id ASC
+    """)
+    fun pagingVisibleTracks(
+        sortField: String,
+        ascending: Boolean
+    ): PagingSource<Int, TrackEntity>
 
     @Query("""
         SELECT tracks.* FROM tracks
