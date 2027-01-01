@@ -24,23 +24,36 @@ class CloudAccountRepository(context: Context) {
     val isConfigured: Boolean =
         BuildConfig.SUPABASE_URL.isNotBlank() && BuildConfig.SUPABASE_ANON_KEY.isNotBlank()
 
+    // Cloud sync is optional. Invalid/missing project configuration must never prevent
+    // the offline music player from creating its main screen.
     private val client = if (isConfigured) {
-        createSupabaseClient(
-            supabaseUrl = BuildConfig.SUPABASE_URL,
-            supabaseKey = BuildConfig.SUPABASE_ANON_KEY
-        ) {
-            install(Auth) {
-                scheme = AUTH_SCHEME
-                host = AUTH_HOST
-                flowType = io.github.jan.supabase.auth.FlowType.PKCE
+        runCatching {
+            createSupabaseClient(
+                supabaseUrl = BuildConfig.SUPABASE_URL,
+                supabaseKey = BuildConfig.SUPABASE_ANON_KEY
+            ) {
+                install(Auth) {
+                    scheme = AUTH_SCHEME
+                    host = AUTH_HOST
+                    flowType = io.github.jan.supabase.auth.FlowType.PKCE
+                }
             }
-        }
+        }.getOrNull()
     } else null
+
+    private val clientAvailable: Boolean
+        get() = client != null
+
+    private fun unavailableMessage(): String? = when {
+        !isConfigured -> "Add Supabase URL and anon key to enable cloud sync."
+        !clientAvailable -> "Cloud sync configuration is invalid. Local music playback is still available."
+        else -> null
+    }
 
     private val mutableState = MutableStateFlow(
         CloudAccountState(
-            configured = isConfigured,
-            message = if (isConfigured) null else "Cloud account needs Supabase project configuration."
+            configured = clientAvailable,
+            message = unavailableMessage()
         )
     )
     val state: StateFlow<CloudAccountState> = mutableState.asStateFlow()
@@ -49,14 +62,16 @@ class CloudAccountRepository(context: Context) {
         val email = runCatching { client?.auth?.currentUserOrNull()?.email }.getOrNull()
         mutableState.value = mutableState.value.copy(
             email = email,
-            configured = isConfigured,
+            configured = clientAvailable,
             busy = false,
-            message = if (isConfigured) null else "Add Supabase URL and anon key to enable cloud sync."
+            message = unavailableMessage()
         )
     }
 
     suspend fun signInWithGoogle() {
-        val supabase = client ?: error("Cloud account is not configured yet.")
+        val supabase = client ?: error(
+            unavailableMessage() ?: "Cloud account is not available."
+        )
         mutableState.value = mutableState.value.copy(busy = true, message = "Opening Google sign-in…")
         try {
             supabase.auth.signInWith(Google)
