@@ -54,7 +54,9 @@ fun FoldersScreen(
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onEditMetadata: (Track) -> Unit,
-    onExcludeFolder: (String) -> Unit
+    onExcludeFolder: (String) -> Unit,
+    onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
+    onToggleHide: (Track) -> Unit = {}
 ) {
     var selectedFolder by remember { mutableStateOf<FolderNode?>(null) }
     val accent = LocalMeowAccent.current
@@ -72,7 +74,9 @@ fun FoldersScreen(
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
             onAddToPlaylist = onAddToPlaylist,
-            onEditMetadata = onEditMetadata
+            onEditMetadata = onEditMetadata,
+            onPlayNext = onPlayNext,
+            onToggleHide = onToggleHide
         )
         return
     }
