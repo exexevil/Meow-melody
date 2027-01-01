@@ -34,6 +34,7 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
     @Volatile private var enabled = true
     @Volatile private var outputTarget = AudioOutputTarget.SPEAKER
     @Volatile private var eqBassMix = 1f
+    @Volatile private var analysisStrength = 0.55f
     @Volatile private var revision = 0
 
     private var appliedRevision = -1
@@ -60,8 +61,17 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
     fun setEqBassMix(value: Float) {
         val safe = if (value.isFinite()) value.coerceIn(0.55f, 1f) else 1f
         if (abs(eqBassMix - safe) > 0.0001f) {
+            // Scalar gain changes do not require resetting filter history.
             eqBassMix = safe
-            revision++
+        }
+    }
+
+    /** Updates a pre-analysed per-track recommendation; this is a constant-time control update. */
+    fun setAnalysisStrength(value: Float) {
+        val safe = if (value.isFinite()) value.coerceIn(0.08f, 0.68f) else 0.55f
+        if (abs(analysisStrength - safe) > 0.0001f) {
+            // Applying a cached profile must not reset live filter state or click.
+            analysisStrength = safe
         }
     }
 
@@ -178,7 +188,7 @@ class DefaultSoundEnhancementProcessor : BaseAudioProcessor() {
             val bassRms = sqrt(bassPowerEnvelope.coerceAtLeast(0f))
             val contentGate = ((bassRms - 0.008f) / 0.055f).coerceIn(0f, 1f)
             val generated = (secondHarmonic * 0.34f + thirdHarmonic * 0.26f) *
-                contentGate * eqMix
+                contentGate * eqMix * analysisStrength
 
             // Bound the added signal relative to the analysed bass level. This keeps quiet
             // material quiet and prevents a strong bass passage from dominating the mix.

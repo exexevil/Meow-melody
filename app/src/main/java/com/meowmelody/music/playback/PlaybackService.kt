@@ -36,6 +36,9 @@ import com.meowmelody.music.MainActivity
 import com.meowmelody.music.MeowMelodyApp
 import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.audio.DefaultSoundEnhancementProcessor
+import com.meowmelody.music.audio.BassAnalysisRuntimeGate
+import com.meowmelody.music.audio.BassAnalysisScheduler
+import com.meowmelody.music.audio.BassProfileStore
 import com.meowmelody.music.ai.SmartLocalSearchParser
 import com.meowmelody.music.data.TrackUserMetaEntity
 import com.meowmelody.music.data.toDomain
@@ -61,6 +64,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Singleton background playback engine built on Jetpack Media3 MediaLibraryService + ExoPlayer.
@@ -87,6 +91,7 @@ class PlaybackService : MediaLibraryService() {
     private val crossfadeBalanceProcessor = BalanceAndMonoAudioProcessor()
     private val mainSoundEnhancementProcessor = DefaultSoundEnhancementProcessor()
     private val crossfadeSoundEnhancementProcessor = DefaultSoundEnhancementProcessor()
+    private val bassProfileStore by lazy { BassProfileStore(applicationContext) }
     private var crossfadeDeckPlayer: ExoPlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private lateinit var sleepTimerManager: SleepTimerManager
@@ -185,6 +190,7 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                updateMainBassProfile(mediaItem)
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     cancelActiveCrossfade("manual_transition")
                 }
@@ -270,7 +276,13 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 visualizerEngine.setPlaying(isPlaying)
+                BassAnalysisRuntimeGate.playbackActive = isPlaying
                 if (!isPlaying) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            BassAnalysisScheduler.enqueueWhenPlaybackStops(this@PlaybackService)
+                        }
+                    }
                     hasPausedOnceThisSession = true
                     cancelActiveCrossfade("paused")
                     stopPlayCountTicker()
@@ -593,6 +605,36 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun updateMainBassProfile(mediaItem: MediaItem?) {
+        val mediaId = mediaItem?.mediaId
+        mainSoundEnhancementProcessor.setAnalysisStrength(DEFAULT_BASS_ANALYSIS_STRENGTH)
+        if (mediaId.isNullOrBlank()) return
+
+        serviceScope.launch {
+            val strength = readBassStrength(mediaId)
+            if (::player.isInitialized && player.currentMediaItem?.mediaId == mediaId) {
+                mainSoundEnhancementProcessor.setAnalysisStrength(strength)
+            }
+        }
+    }
+
+    /**
+     * Reads only a compact app-private profile. Database/file I/O is kept off the playback
+     * callback and the result is applied as a constant-time processor parameter update.
+     */
+    private suspend fun readBassStrength(mediaId: String?): Float {
+        val trackId = mediaId?.toLongOrNull() ?: return DEFAULT_BASS_ANALYSIS_STRENGTH
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val database = (application as MeowMelodyApp).container.database
+                val track = database.trackDao().getTrackById(trackId)
+                    ?: return@runCatching DEFAULT_BASS_ANALYSIS_STRENGTH
+                bassProfileStore.readValid(trackId, track.dateModifiedSec)?.recommendedStrength
+                    ?: DEFAULT_BASS_ANALYSIS_STRENGTH
+            }.getOrDefault(DEFAULT_BASS_ANALYSIS_STRENGTH)
+        }
+    }
+
     private fun startCrossfadeToNext(fadeMs: Int) {
         val nextIndex = player.nextMediaItemIndex
         if (nextIndex == C.INDEX_UNSET) return
@@ -622,7 +664,18 @@ class PlaybackService : MediaLibraryService() {
                     applyAudioOffloadPreference(visualizerRequestedActive)
                 }
                 outgoing = deck
+                crossfadeSoundEnhancementProcessor.setAnalysisStrength(DEFAULT_BASS_ANALYSIS_STRENGTH)
                 deck.setMediaItem(nextItem)
+                // Cache lookup must never delay the crossfade start. Apply the profile when
+                // the background read completes, provided this deck still owns that track.
+                serviceScope.launch {
+                    val strength = readBassStrength(nextItem.mediaId)
+                    if (crossfadeDeckPlayer === deck &&
+                        deck.currentMediaItem?.mediaId == nextItem.mediaId
+                    ) {
+                        crossfadeSoundEnhancementProcessor.setAnalysisStrength(strength)
+                    }
+                }
                 deck.volume = 0f
                 deck.playbackParameters = player.playbackParameters
                 deck.repeatMode = player.repeatMode
@@ -1151,6 +1204,7 @@ class PlaybackService : MediaLibraryService() {
         snapshotSaveJob?.cancel()
         sleepTimerManager.cancel()
         visualizerEngine.stop()
+        BassAnalysisRuntimeGate.playbackActive = false
         (application as MeowMelodyApp).container.audioEffectsManager.detachFromSession()
         PlaybackServiceBridge.updateAudioSessionId(0)
         crossfadeDeckPlayer?.release()
@@ -1169,6 +1223,7 @@ class PlaybackService : MediaLibraryService() {
         const val NODE_RECENT = "meow_recent"
 
         const val MAX_CONSECUTIVE_ERRORS = 3
+        private const val DEFAULT_BASS_ANALYSIS_STRENGTH = 0.55f
         private const val MAX_VOICE_SEARCH_RESULTS = 50
         private const val MAX_BROWSER_PAGE_SIZE = 100
         private const val QUEUE_POSITION_SNAPSHOT_INTERVAL_MS = 15_000L

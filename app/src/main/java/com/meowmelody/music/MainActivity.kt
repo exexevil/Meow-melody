@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
 import com.meowmelody.music.core.AppContainer
+import com.meowmelody.music.audio.BassAnalysisScheduler
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.MeowMelodyTheme
 import com.meowmelody.music.data.BookmarkEntity
@@ -167,6 +168,12 @@ class MainActivity : ComponentActivity() {
             } finally {
                 isCustomizationReady = true
             }
+        }
+
+        // Schedule idle analysis only after the first UI frame, keeping cold-start work minimal.
+        lifecycleScope.launch {
+            withFrameNanos { }
+            BassAnalysisScheduler.ensureScheduled(this@MainActivity)
         }
 
         // Only connect PlaybackService eagerly when launched from an external audio VIEW intent.
