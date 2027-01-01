@@ -180,7 +180,7 @@ jobs:
           ./gradlew
           :app:testDebugUnitTest
           :app:lintDebug
-          :app:generateNonMinifiedReleaseBaselineProfile
+          :app:generateBaselineProfile
           -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile
           --continue --no-daemon --stacktrace
 
