@@ -35,7 +35,6 @@ object LibraryLogic {
         }
         left.length.compareTo(right.length)
     }
-    }
 
     fun groupAlbums(tracks: List<Track>): List<Album> {
         return tracks.groupBy { it.albumId }
