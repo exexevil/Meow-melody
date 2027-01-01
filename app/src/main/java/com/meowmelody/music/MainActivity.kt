@@ -1310,7 +1310,7 @@ private fun MeowMelodyRootApp(
                     runCatching {
                         container.playbackController.setAppParticlesConsumerActive(active)
                     }.onFailure { error ->
-                        Log.w(TAG, "Audio-reactive particle consumer unavailable", error)
+                        Log.w("MeowMelodyParticles", "Audio-reactive particle consumer unavailable", error)
                     }
                 },
                 modifier = Modifier.fillMaxSize()
