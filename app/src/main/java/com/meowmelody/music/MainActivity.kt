@@ -154,10 +154,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             withFrameNanos { }
             try {
-                container.cloudAccount.refresh()
-                if (container.cloudAccount.state.value.email != null) {
-                    runCatching { CloudSyncScheduler.schedule(this@MainActivity) }
-                        .onFailure { Log.w(TAG, "Unable to schedule optional cloud sync", it) }
+                withContext(Dispatchers.IO) {
+                    container.cloudAccount.refresh()
+                    if (container.cloudAccount.state.value.email != null) {
+                        runCatching { CloudSyncScheduler.schedule(this@MainActivity) }
+                            .onFailure { Log.w(TAG, "Unable to schedule optional cloud sync", it) }
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
