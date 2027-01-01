@@ -114,6 +114,15 @@ class SnowParticleOverlayTest {
     }
 
     @Test
+    fun `snow clock stays continuous beyond two minutes`() {
+        val afterBoundary = advanceSnowAnimationTime(119.98, 0.05f)
+        val nextFrame = advanceSnowAnimationTime(afterBoundary, 0.03f)
+
+        assertEquals(120.03, afterBoundary, 0.0001)
+        assertTrue(nextFrame > afterBoundary)
+    }
+
+    @Test
     fun `snow pauses when hidden or outside foreground`() {
         val hidden = resolveSnowAnimationPolicy(
             tier = DeviceTier.LOW_END,
