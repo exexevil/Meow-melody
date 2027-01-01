@@ -144,7 +144,7 @@ fun SongsScreen(
     val sorted = sortResult.tracks
     val alphabetJumpMap = sortResult.alphabetJumpMap
 
-    // Restore the stable track ID in O(1) using the lookup built on Dispatchers.Default.
+    // Restore the stable track ID in O(1); retry when Paging publishes its initial item count.
     LaunchedEffect(sortOrder, sortResult.indexByTrackId, pagedItems.itemCount) {
         val anchor = savedScrollTrackId ?: return@LaunchedEffect
         val targetIdx = sortResult.indexByTrackId[anchor] ?: return@LaunchedEffect
