@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
+import java.text.Normalizer
 import java.net.URL
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -144,14 +145,8 @@ class LyricsRepository(
             return@withContext null
         }
 
-        val query = buildString {
-            append("?track=").append(Uri.encode(track.title))
-            append("&artist=").append(Uri.encode(track.artist))
-            if (track.album.isNotBlank()) append("&album=").append(Uri.encode(track.album))
-            if (track.durationMs > 0L) {
-                append("&duration=").append(String.format(Locale.US, "%.3f", track.durationMs / 1000.0))
-            }
-        }
+        // Online confirmation is title-only; local track metadata is not required.
+        val query = "?track=" + Uri.encode(track.title.trim())
 
         var connection: HttpURLConnection? = null
         try {
@@ -208,7 +203,13 @@ class LyricsRepository(
      * The Vercel endpoint caches provider responses and applies upstream retry handling.
      */
     suspend fun searchOnlineLyrics(track: Track): List<OnlineLyricsCandidate> = withContext(Dispatchers.IO) {
-        val query = Uri.encode("${track.title} ${track.artist}".trim())
+        val preferences = context.getSharedPreferences("remote_lyrics", Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() < preferences.getLong("lrclib_retry_not_before_ms", 0L)) {
+            return@withContext emptyList()
+        }
+
+        // Search with the title only so a missing/misread artist tag cannot hide lyrics.
+        val query = Uri.encode(track.title.trim())
         var connection: HttpURLConnection? = null
         try {
             connection = (URL("https://meow-melody.vercel.app/api/search?q=$query").openConnection() as HttpURLConnection).apply {
@@ -229,7 +230,7 @@ class LyricsRepository(
             if (status != HttpURLConnection.HTTP_OK) return@withContext emptyList()
             val root = JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
             val results = root.optJSONArray("results") ?: return@withContext emptyList()
-            buildList {
+            val candidates = buildList {
                 for (index in 0 until results.length()) {
                     val item = results.optJSONObject(index) ?: continue
                     val id = item.optLong("id", -1L)
@@ -247,6 +248,11 @@ class LyricsRepository(
                     )
                 }
             }
+            val requestedTitle = normalizeLyricsTitle(track.title)
+            candidates
+                .distinctBy { it.id }
+                .filter { it.trackName.isNotBlank() && (it.hasPlainLyrics || it.hasSyncedLyrics) }
+                .sortedBy { if (normalizeLyricsTitle(it.trackName) == requestedTitle) 0 else 1 }
         } catch (_: Exception) {
             emptyList()
         } finally {
@@ -300,6 +306,11 @@ class LyricsRepository(
             connection?.disconnect()
         }
     }
+
+    private fun normalizeLyricsTitle(value: String): String =
+        Normalizer.normalize(value.trim(), Normalizer.Form.NFKC)
+            .lowercase(Locale.ROOT)
+            .filter { it.isLetterOrDigit() }
 
     private fun parseRetryAfterDelay(header: String?): Long {
         val maximumDelayMs = 6L * 60L * 60L * 1000L
