@@ -27,6 +27,7 @@ private data class SnowflakeSeed(
     val y: Float,
     val radiusDp: Float,
     val speed: Float,
+    val driftSpeed: Float,
     val swaySpeed: Float,
     val phase: Float,
     val style: Int
@@ -123,6 +124,7 @@ fun SnowParticleOverlay(
                 y = ((index * 193 + 51) % 991) / 991f,
                 radiusDp = 0.65f + ((index * 7 + 3) % 13) / 10f,
                 speed = 0.62f + ((index * 13) % 17) / 18f,
+                driftSpeed = -0.22f + ((index * 5) % 11) / 25f,
                 swaySpeed = 0.42f + ((index * 11) % 19) / 12f,
                 phase = (index * 2.3999632f) % (2f * PI.toFloat()),
                 style = index % 5
@@ -163,7 +165,7 @@ fun SnowParticleOverlay(
             val y = (rawY % travel) - radius
             val breeze = sin(time * 0.34f + seed.phase) * width * 0.010f
             val sway = sin(time * seed.swaySpeed + seed.phase) * width * 0.0045f
-            val drift = time * (-0.22f + ((seed.style * 5) % 11) / 25f) * (2.5f + depth * 2f)
+            val drift = time * seed.driftSpeed * (2.5f + depth * 2f)
             val x = ((seed.x * width + breeze + sway + drift) % width + width) % width
             val shimmer = sin(time * (0.9f + seed.swaySpeed * 0.35f) + seed.phase) * 0.5f + 0.5f
             val alpha = (0.22f + shimmer * 0.22f) * depth
