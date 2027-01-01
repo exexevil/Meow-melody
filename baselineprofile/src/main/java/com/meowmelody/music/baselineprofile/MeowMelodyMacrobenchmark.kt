@@ -8,7 +8,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.Until
-import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,14 +38,16 @@ class MeowMelodyMacrobenchmark {
     ) {
         // Home always provides a LazyColumn, even on a clean emulator with no audio files.
         // This gives the CI smoke benchmark a deterministic scroll workload.
-        val homeList = device.wait(Until.findObject(By.scrollable(true)), UI_TIMEOUT_MS)
-        assertNotNull("Home screen must expose scrollable content", homeList)
+        checkNotNull(device.wait(Until.findObject(By.scrollable(true)), UI_TIMEOUT_MS)) {
+            "Home screen must expose scrollable content"
+        }
         device.waitForIdle()
         repeat(2) { checkNotNull(device.findObject(By.scrollable(true))).fling(Direction.DOWN) }
         repeat(2) { checkNotNull(device.findObject(By.scrollable(true))).fling(Direction.UP) }
 
-        val songsTab = device.wait(Until.findObject(By.text("Songs")), UI_TIMEOUT_MS)
-        assertNotNull("Songs navigation item must be visible", songsTab)
+        val songsTab = checkNotNull(device.wait(Until.findObject(By.text("Songs")), UI_TIMEOUT_MS)) {
+            "Songs navigation item must be visible"
+        }
         songsTab.click()
         device.waitForIdle()
 
