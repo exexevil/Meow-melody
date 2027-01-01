@@ -20,7 +20,7 @@ class RoomMigrationValidationTest {
     }
 
     @Test
-    fun `exported Room v1 v2 v3 schemas exist and define all 10 tables`() {
+    fun `exported Room v1 v2 v3 v4 schemas exist and define all 10 tables`() {
         val appDir = resolveProjectRoot()
         val schemaDir = File(appDir, "schemas/com.meowmelody.music.data.AppDatabase")
 
@@ -37,7 +37,7 @@ class RoomMigrationValidationTest {
             "play_history"
         )
 
-        listOf(1, 2, 3).forEach { version ->
+        listOf(1, 2, 3, 4).forEach { version ->
             val file = File(schemaDir, "$version.json")
             assertTrue("Missing exported schema ${file.path}", file.exists())
             val text = file.readText()
@@ -50,6 +50,7 @@ class RoomMigrationValidationTest {
         val v1 = File(schemaDir, "1.json").readText()
         val v2 = File(schemaDir, "2.json").readText()
         val v3 = File(schemaDir, "3.json").readText()
+        val v4 = File(schemaDir, "4.json").readText()
 
         assertTrue(v1.contains("replayGainDb"))
         assertTrue(v2.contains("index_tracks_albumId"))
@@ -57,6 +58,8 @@ class RoomMigrationValidationTest {
         assertFalse(v3.contains("replayGainDb"))
         assertTrue(v3.contains("\"columnName\": \"volumeName\""))
         assertTrue(v3.contains("\"columnName\": \"repeatMode\""))
+        assertTrue(v4.contains("\"columnName\": \"cloudId\""))
+        assertTrue(v4.contains("\"columnName\": \"remoteArtworkUrl\""))
     }
 
     @Test
@@ -66,11 +69,12 @@ class RoomMigrationValidationTest {
         assertTrue(dbFile.exists())
         val code = dbFile.readText()
 
-        assertTrue(code.contains("version = 3"))
+        assertTrue(code.contains("version = 4"))
         assertTrue(code.contains("exportSchema = true"))
         assertTrue(code.contains("MIGRATION_1_2"))
         assertTrue(code.contains("MIGRATION_2_3"))
-        assertTrue(code.contains(".addMigrations(MIGRATION_1_2, MIGRATION_2_3)"))
+        assertTrue(code.contains("MIGRATION_3_4"))
+        assertTrue(code.contains(".addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)"))
         assertFalse(code.contains("fallbackToDestructiveMigration"))
     }
 }

@@ -58,7 +58,7 @@ jobs:
       - name: Validate Room exported schema files
         run: |
           set -euo pipefail
-          for ver in 1 2 3; do
+          for ver in 1 2 3 4; do
             test -s "app/schemas/com.meowmelody.music.data.AppDatabase/${ver}.json"
           done
 
