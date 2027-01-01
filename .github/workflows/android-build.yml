@@ -110,6 +110,21 @@ jobs:
       - name: Compile app tests and performance tooling
         run: ./gradlew :app:testDebugUnitTest :baselineprofile:assemble --no-daemon --stacktrace
 
+      - name: Generate release Baseline Profile on API 33 managed emulator
+        run: ./gradlew :app:generateReleaseBaselineProfile --no-daemon --stacktrace
+
+      - name: Run startup and frame Macrobenchmarks on API 33 managed emulator
+        run: ./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest --no-daemon --stacktrace
+
+      - name: Upload generated Baseline Profile
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Meow-Melody-baseline-profile
+          path: app/src/release/generated/baselineProfiles/
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Run Android Lint check
         run: ./gradlew :app:lintDebug --no-daemon --stacktrace
 
