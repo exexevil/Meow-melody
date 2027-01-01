@@ -87,7 +87,9 @@ fun SearchScreen(
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onEditMetadata: (Track) -> Unit,
-    searchIndex: LibraryLogic.SearchIndex? = null
+    searchIndex: LibraryLogic.SearchIndex? = null,
+    onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
+    onToggleHide: (Track) -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(SearchResults()) }
@@ -219,11 +221,11 @@ fun SearchScreen(
                                 onPlayTracks(results.songs, idx, false)
                             },
                             onToggleFavorite = { onToggleFavorite(track) },
-                            onPlayNext = { onAddToQueue(listOf(track)) },
+                            onPlayNext = { onPlayNext(track) },
                             onAddToQueue = { onAddToQueue(listOf(track)) },
                             onAddToPlaylist = { onAddToPlaylist(track) },
                             onEditMetadata = { onEditMetadata(track) },
-                            onToggleHide = {}
+                            onToggleHide = { onToggleHide(track) }
                         )
                     }
                 }
