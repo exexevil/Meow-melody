@@ -11,12 +11,12 @@ class BassQualityAnalyzerTest {
     @Test
     fun cleanBassRichTrackGetsStrongerRecommendationThanBassPoorTrack() {
         val rich = analyzeSignal { time ->
-            0.30f * sin(2.0 * PI * 55.0 * time) +
-                0.12f * sin(2.0 * PI * 110.0 * time) +
-                0.08f * sin(2.0 * PI * 700.0 * time)
+            0.30f * sin(2.0 * PI * 55.0 * time).toFloat() +
+                0.12f * sin(2.0 * PI * 110.0 * time).toFloat() +
+                0.08f * sin(2.0 * PI * 700.0 * time).toFloat()
         }
         val poor = analyzeSignal { time ->
-            0.34f * sin(2.0 * PI * 700.0 * time)
+            0.34f * sin(2.0 * PI * 700.0 * time).toFloat()
         }
 
         assertTrue(rich.qualityScore > poor.qualityScore)
@@ -26,14 +26,14 @@ class BassQualityAnalyzerTest {
     @Test
     fun brightTrebleHeavyTrackIsNotMisclassifiedAsBassRich() {
         val bassRich = analyzeSignal { time ->
-            0.28f * sin(2.0 * PI * 55.0 * time) +
-                0.10f * sin(2.0 * PI * 110.0 * time) +
-                0.08f * sin(2.0 * PI * 900.0 * time)
+            0.28f * sin(2.0 * PI * 55.0 * time).toFloat() +
+                0.10f * sin(2.0 * PI * 110.0 * time).toFloat() +
+                0.08f * sin(2.0 * PI * 900.0 * time).toFloat()
         }
         val trebleHeavy = analyzeSignal { time ->
-            0.28f * sin(2.0 * PI * 55.0 * time) +
-                0.10f * sin(2.0 * PI * 110.0 * time) +
-                0.50f * sin(2.0 * PI * 8_000.0 * time)
+            0.28f * sin(2.0 * PI * 55.0 * time).toFloat() +
+                0.10f * sin(2.0 * PI * 110.0 * time).toFloat() +
+                0.50f * sin(2.0 * PI * 8_000.0 * time).toFloat()
         }
 
         assertTrue(bassRich.bassEnergyRatio > trebleHeavy.bassEnergyRatio)
@@ -47,7 +47,7 @@ class BassQualityAnalyzerTest {
         val frame = FloatArray(2)
         repeat(sampleRate * 3) { index ->
             val time = index.toDouble() / sampleRate
-            val left = 0.34f * sin(2.0 * PI * 55.0 * time)
+            val left = (0.34 * sin(2.0 * PI * 55.0 * time)).toFloat()
             frame[0] = left
             frame[1] = -left
             analyzer.addFrame(frame, 2)
@@ -80,7 +80,7 @@ class BassQualityAnalyzerTest {
     @Test
     fun bassPoorSourceDoesNotReceiveStrongVirtualBassRecommendation() {
         val profile = analyzeSignal { time ->
-            0.36f * sin(2.0 * PI * 1_000.0 * time)
+            0.36f * sin(2.0 * PI * 1_000.0 * time).toFloat()
         }
 
         assertTrue(profile.recommendedStrength <= 0.16f)
