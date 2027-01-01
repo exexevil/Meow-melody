@@ -108,8 +108,10 @@ composeCompiler {
 }
 
 baselineProfile {
-    // Keep generated rules in src/<variant>/generated/baselineProfiles so
-    // release APKs built from this repository package the captured profile.
+    // Profile collection is an explicit performance-CI task, never an implicit
+    // dependency of normal APK assembly. This keeps APK builds emulator-free.
+    automaticGenerationDuringBuild = false
+    // Keep generated rules in src/<variant>/generated/baselineProfiles.
     saveInSrc = true
 }
 
