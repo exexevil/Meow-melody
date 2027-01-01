@@ -163,13 +163,6 @@ class AudioEffectsManager(context: Context) {
         }
     }
 
-    fun refreshOutputNow() {
-        refreshOutputDevice()
-        lastAppliedProfile?.let { profile ->
-            if (activeSessionId > 0) applyProfile(profile)
-        }
-    }
-
     private fun refreshOutputDevice() {
         // Protect the complete OEM audio query, not just getDevices(): device metadata access
         // can also fail on vendor implementations during route changes or cold startup.

@@ -127,8 +127,6 @@ class AudioVisualizerEngine {
         return mask != 0 && (mask and passiveVisualMask) == mask
     }
 
-    fun isAnyConsumerActive(): Boolean = hasActiveConsumer()
-
     private fun createSink(deck: DeckId, ring: PcmRingBuffer): TeeAudioProcessor.AudioBufferSink {
         return object : TeeAudioProcessor.AudioBufferSink {
             override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
