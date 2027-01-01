@@ -2,7 +2,6 @@ package com.meowmelody.music.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -24,6 +23,7 @@ import com.meowmelody.music.customization.LocalMeowAccent
 import com.meowmelody.music.ui.lighting.consumeFrameClock
 import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
 import com.meowmelody.music.ui.lighting.smoothVisualValue
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.abs
@@ -152,9 +152,24 @@ fun AudioReactiveParticleOverlay(
     }
 
     val currentDemandCallback by rememberUpdatedState(onConsumerDemandChanged)
-    DisposableEffect(policy.shouldAnimate) {
-        currentDemandCallback(policy.shouldAnimate)
-        onDispose { currentDemandCallback(false) }
+
+    // Do not send an inactive/false visualizer command during the initial composition.
+    // Acquire the shared PCM consumer only after the first visible frame, and release it
+    // deterministically when playback pauses, the full-screen player opens, or this layer leaves.
+    LaunchedEffect(policy.shouldAnimate) {
+        if (!policy.shouldAnimate) return@LaunchedEffect
+
+        withFrameNanos { }
+        var consumerAcquired = false
+        try {
+            currentDemandCallback(true)
+            consumerAcquired = true
+            awaitCancellation()
+        } finally {
+            if (consumerAcquired) {
+                currentDemandCallback(false)
+            }
+        }
     }
 
     val audioFeatures = visualizerEngine.features.collectAsStateWithLifecycle()
