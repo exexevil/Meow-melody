@@ -43,26 +43,16 @@ jobs:
         with:
           cache-cleanup: on-success
 
-      - name: Validate Supabase and release signing secrets
+      - name: Validate release signing secrets
         id: signing
         shell: bash
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          [[ -n "${SUPABASE_URL:-}" && "$SUPABASE_URL" == https://* ]] || {
-            echo "::error::Configure a valid SUPABASE_URL Actions secret."
-            exit 1
-          }
-          [[ -n "${SUPABASE_ANON_KEY:-}" ]] || {
-            echo "::error::Configure SUPABASE_ANON_KEY in repository Actions secrets."
-            exit 1
-          }
           for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [[ -z "${!name:-}" ]]; then
               echo "::error title=Missing release signing secret::Configure all four ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD secrets. Unsigned release APKs are not published."
@@ -75,11 +65,8 @@ jobs:
           keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
           echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
           echo "Release signing keystore and alias validated."
-
       - name: Build signed Release APK
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

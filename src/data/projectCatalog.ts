@@ -27,7 +27,7 @@ export const BUILD_FACTS: BuildFact[] = [
   { label: 'Package ID', value: 'com.meowmelody.music' },
   { label: 'Language & UI', value: 'Kotlin 2.2.20 · Compose BOM 2025.12.00' },
   { label: 'Audio Engine', value: 'Media3 1.11.1 · TeeAudioProcessor' },
-  { label: 'Persistence', value: 'Room 2.8.5 (v3) · DataStore 1.2.1' },
+  { label: 'Persistence', value: 'Room 2.8.5 (v4) · DataStore 1.2.1' },
   { label: 'SDK Target', value: 'minSdk 26 · target 35 · compile 36' },
   { label: 'Gradle Wrapper', value: 'Gradle 8.13 · AGP 8.13.2 · KSP 2.2.20-2.0.4' },
 ];
@@ -42,7 +42,7 @@ export const PROJECT_MODULES: ProjectModuleItem[] = [
     highlights: [
       'actions/checkout@v7, setup-java@v6, setup-android@v4, setup-gradle@v6, upload-artifact@v4',
       'Installs platforms;android-36 & android-35 + build-tools;35.0.0',
-      'Verifies exported Room schemas 1.json, 2.json, and 3.json',
+      'Verifies exported Room schemas 1.json through 4.json',
       'Runs testDebugUnitTest, lintDebug, assembleDebug with strict failure',
     ],
   },
@@ -121,15 +121,15 @@ export const PROJECT_MODULES: ProjectModuleItem[] = [
       'Meow AI DJ: diversity-spaced queue ranking with factual reasons',
       'Smart Search: parses "favorites under 3m", "2010s rock", "unplayed"',
       '7 Mood Mixes + Library Assistant (Before/After diff, Undo, 128 KB SHA-256)',
-      'Zero INTERNET permission, zero cloud SDKs, zero startup warmup cost',
+      'No cloud SDKs, no AI network calls, zero startup warmup cost',
     ],
   },
   {
     id: 'library',
     category: 'library',
-    name: 'Structural Cache & Room v3 Migrations',
+    name: 'Structural Cache & Room v4 Migrations',
     path: 'app/src/main/java/com/meowmelody/music/data/AppDatabase.kt',
-    summary: 'Exported Room v1/v2/v3 schemas with non-destructive migrations and strict StructuralCache invalidation.',
+    summary: 'Exported Room v1/v2/v3/v4 schemas with non-destructive migrations and strict StructuralCache invalidation.',
     highlights: [
       'MIGRATION_1_2 & MIGRATION_2_3 preserve every playlist, queue & rating',
       'Zero fallbackToDestructiveMigration and bounded 16 MB backup import',
@@ -155,7 +155,7 @@ export const PROJECT_MODULES: ProjectModuleItem[] = [
     category: 'tests',
     name: '14 Kotlin JUnit 4 & Schema Test Suites',
     path: 'app/src/test/java/com/meowmelody/music/',
-    summary: 'Deterministic tests for AI engines, Animated Lighting, Startup cache gating, Room v1–v3 schemas, nav & audio.',
+    summary: 'Deterministic tests for AI engines, Animated Lighting, Startup cache gating, Room v1–v4 schemas, nav & audio.',
     highlights: [
       'MeowAiDjEngineTest, SmartLocalSearchParserTest, MoodMixGeneratorTest',
       'LibraryAssistantEngineTest, AnimatedLightingTest, StartupAndNavigationTest',
@@ -167,7 +167,7 @@ export const PROJECT_MODULES: ProjectModuleItem[] = [
 
 export const VERIFICATION_NOTES: string[] = [
   'This browser workspace has no JDK, Android SDK, or git remote; Android changes are saved locally here and not pushed to GitHub.',
-  'Static audits verify valid XML, exported Room v1–v3 schemas, zero INTERNET/RECORD_AUDIO permissions, zero cloud AI or ReplayGain symbols, and balanced Kotlin syntax.',
+  'Static audits verify valid XML, exported Room v1–v4 schemas, no RECORD_AUDIO permission, lyrics-only internet access, no cloud AI or ReplayGain symbols, and balanced Kotlin syntax.',
   'Web companion explorer unit tests, TypeScript build, lint, and headless Playwright inspection pass inside this workspace.',
   'Gradle builds (testDebugUnitTest, lintDebug, assembleDebug, assembleRelease) and physical realme C31 / Android 13 validation must run in GitHub Actions or Android Studio.',
 ];

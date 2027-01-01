@@ -1,6 +1,6 @@
 # Meow Melody ♫ — Native Android Music Player
 
-**Meow Melody** (`com.meowmelody.music`) is a genuine, offline-first **native Android music player** built with **Kotlin 2.2.20**, **Jetpack Compose (BOM 2025.12.00)**, **Material 3**, **Jetpack Media3 1.11.1 (ExoPlayer + MediaLibraryService)**, **Room 2.8.5 (v3 with exported schemas)**, and **Jetpack DataStore 1.2.1** — packaged with a **Gradle 8.13 Wrapper** (AGP 8.13.2, KSP `2.2.20-2.0.4`) and automated **GitHub Actions APK workflows**.
+**Meow Melody** (`com.meowmelody.music`) is a genuine, offline-first **native Android music player** built with **Kotlin 2.2.20**, **Jetpack Compose (BOM 2025.12.00)**, **Material 3**, **Jetpack Media3 1.11.1 (ExoPlayer + MediaLibraryService)**, **Room 2.8.5 (v4 with exported schemas)**, and **Jetpack DataStore 1.2.1** — packaged with a **Gradle 8.13 Wrapper** (AGP 8.13.2, KSP `2.2.20-2.0.4`) and automated **GitHub Actions APK workflows**.
 
 > **Note:** This workspace also includes a lightweight read-only Vite/React repository explorer shell (`src/`) for inspecting module metadata in browser-based environments. The actual music player application is 100% native Android Kotlin/Jetpack Compose under `app/`.
 
@@ -18,52 +18,25 @@
 - Coordinates ambient `GlobalReactiveBackground`, `NowPlayingScreen` artwork halo, and `KawaiiNowPlayingContent` accents while capping FPS (`<= 22` on low-end / realme C31, `<= 45` max), honoring OS Battery Saver & Animator Duration Scale, and dimming peacefully when paused.
 
 ### 3. Strictly Offline On-Device AI Suite (`com.meowmelody.music.ai`)
-- **Zero Cloud AI & Zero Startup Warmup**: `OnDeviceAiCoordinator` initializes lazily (`by lazy`) only when opened; zero `INTERNET` permission, zero external endpoints, and zero model downloads.
+- **Zero Cloud AI & Zero Startup Warmup**: `OnDeviceAiCoordinator` initializes lazily (`by lazy`) only when opened; no cloud SDKs, no external AI endpoints, and no model downloads. Internet access is limited to explicitly requested LRCLIB lyrics.
 - **Meow AI DJ**: Deterministic local queue ranking with favorites/rating/recency cooldowns, factual local reasons, artist spacing, refresh, reorder, remove, play, queue, and save-as-playlist.
 - **Smart Natural-Language Local Search**: Offline query parser inside `SearchScreen.kt` supporting duration (`favorites under 3m`, `over 5 min`), decades/years (`2010s rock`), listening status (`unplayed`, `recently added`, `not played recently`), moods, and active filter chips.
 - **Mood-Based Local Mixes**: 7 metadata/tag/history-driven mixes (`Chill`, `Focus`, `Energetic`, `Nostalgic`, `Happy`, `Melancholic`, `Relaxed`) without fabricated BPM/DSP claims.
 - **Library Assistant**: Metadata health score, tag cleanup suggestions with Before/After confirmation & transaction Undo snapshot, explainable duplicates with optional cancellable 128 KB partial SHA-256 verification, and 1-tap playlist groupings.
 - **Hardware Capability Check**: `OnDeviceGenAiCapability` truthfully checks API 34+ & 6.5 GB+ RAM; Android 13 / realme C31 runs fast Tier 1 deterministic local intelligence with zero cloud fallback.
 
-### 4. Audio Engine, Room v3 Schemas, Security & Pill Navigation
+### 4. Audio Engine, Room v4 Schemas, Security & Pill Navigation
 - Shared Media3 `TeeAudioProcessor` PCM FFT (`AudioVisualizerEngine`) + dual-deck crossfade + offload toggling (`zero` volume normalization / ReplayGain anywhere).
-- Room v1/v2/v3 exported schemas under `app/schemas/` with non-destructive `MIGRATION_1_2` and `MIGRATION_2_3`, bounded 16 MB JSON backup import, hardened Auto Backup rules (`backup_rules.xml`, `data_extraction_rules.xml`), and preserved `FloatingMusicButton`, `PillNavigationBar`, 5 AppWidgets, and Android Auto.
+- Room v1/v2/v3/v4 exported schemas under `app/schemas/` with non-destructive `MIGRATION_1_2`, `MIGRATION_2_3` and historical `MIGRATION_3_4`, bounded 16 MB JSON backup import, hardened Auto Backup rules (`backup_rules.xml`, `data_extraction_rules.xml`), and preserved `FloatingMusicButton`, `PillNavigationBar`, 5 AppWidgets, and Android Auto.
 
 ---
 
-## Supabase Cloud Sync Build Configuration
+## Online Services & Local Data
 
-The Android app reads its Supabase project URL and **public client key** from Gradle properties or environment variables in `app/build.gradle.kts`. GitHub Actions must provide these values when Gradle configures the Android app; Vercel environment variables are separate and are **not** automatically forwarded to GitHub Actions.
-
-### Required GitHub Actions repository secrets
-
-Open **GitHub → Meow-melody → Settings → Secrets and variables → Actions → New repository secret**, then add:
-
-| Secret name | Value |
-|---|---|
-| `SUPABASE_URL` | The Supabase project URL, for example `https://YOUR_PROJECT_REF.supabase.co` |
-| `SUPABASE_ANON_KEY` | The project's anon key or publishable client key |
-
-Use the public client key protected by the database's Row Level Security (RLS) policies. **Never put a Supabase `service_role` key or secret key in the Android app, Gradle properties committed to Git, or an APK.** Do not put the real credential values in this README.
-
-Both Android workflows pass these repository secrets to Gradle as job-level environment variables:
-
-- `.github/workflows/android-build.yml` — debug APK, unit tests and lint.
-- `.github/workflows/android-release.yml` — release APK.
-
-The workflows now validate that both values are present before building. A missing value or invalid non-HTTPS project URL stops a trusted build early with an actionable error instead of silently producing an APK with cloud sync disabled. GitHub withholds repository secrets from pull requests opened from forks; those PRs still run a cloud-disabled validation build and show a warning. Build from the trusted repository after adding the secrets to produce a cloud-enabled APK.
-
-### Local build
-
-Set the same values in the shell before running Gradle:
-
-```bash
-export SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"
-export SUPABASE_ANON_KEY="YOUR_SUPABASE_PUBLIC_CLIENT_KEY"
-./gradlew :app:assembleDebug
-```
-
-The Supabase database migration and Google OAuth provider configuration must also be completed in the Supabase project for sign-in and cloud backup to work end to end.
+- Google sign-in and cross-device cloud sync have been removed. The Android app no longer needs Supabase credentials, Google OAuth configuration, or cloud-sync secrets.
+- Automatic online music metadata search and remote artwork suggestions have been removed. Track tags, notes, and metadata are edited locally in the app.
+- Optional online lyrics lookup remains user-triggered from the Lyrics panel through LRCLIB. The Android `INTERNET` permission is retained only for that feature; normal library scanning and playback remain local.
+- Playlists, favorites, user metadata, preferences, and lyrics cache remain in the on-device Room database. JSON backup/restore remains available without an online account.
 
 ---
 

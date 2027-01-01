@@ -115,37 +115,7 @@ jobs:
           print(f"Launcher artwork OK: {len(data)} bytes")
           PY
 
-      - name: Validate Supabase build configuration
-        if: github.event_name != 'pull_request'
-        shell: bash
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${SUPABASE_URL:-}" || "${SUPABASE_URL}" != https://* ]]; then
-            echo "::error title=Invalid or missing Supabase URL::Configure SUPABASE_URL as an https:// URL in repository Actions secrets."
-            exit 1
-          fi
-          if [[ -z "${SUPABASE_ANON_KEY:-}" ]]; then
-            echo "::error title=Missing Supabase key::Configure SUPABASE_ANON_KEY in repository Actions secrets."
-            exit 1
-          fi
-          echo "Supabase build configuration is present."
-
-      - name: Explain secret-free pull-request build
-        if: github.event_name == 'pull_request'
-        run: echo "::notice::Pull-request builds intentionally receive no repository secrets. Supabase fields will be empty in this validation APK; trusted push/manual builds inject the configured values."
-
-      - name: Assemble Debug APK (trusted event)
-        if: github.event_name != 'pull_request'
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --build-cache
-
-      - name: Assemble Debug APK (pull request, no secrets)
-        if: github.event_name == 'pull_request'
+      - name: Assemble Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --build-cache
 
       - name: Verify Debug APK structure, package and signature

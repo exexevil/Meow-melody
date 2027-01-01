@@ -60,7 +60,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
 import com.meowmelody.music.core.AppContainer
-import com.meowmelody.music.cloud.CloudSyncScheduler
 import com.meowmelody.music.core.PerformanceProfile
 import com.meowmelody.music.customization.MeowMelodyTheme
 import com.meowmelody.music.data.BookmarkEntity
@@ -89,7 +88,6 @@ import com.meowmelody.music.domain.StartupLogic
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.TrackLyrics
 import com.meowmelody.music.library.MetadataEditRequest
-import com.meowmelody.music.library.RemoteMetadataSuggestion
 import com.meowmelody.music.library.OnlineLyricsCandidate
 import com.meowmelody.music.navigation.NavigationEditorScreen
 import com.meowmelody.music.navigation.PillNavigationBar
@@ -145,28 +143,6 @@ class MainActivity : ComponentActivity() {
 
         val container = (application as MeowMelodyApp).container
 
-        // OAuth callbacks must be consumed immediately, but the repository now ignores
-        // ordinary launcher/audio intents without constructing the optional Supabase client.
-        container.cloudAccount.handleDeepLink(intent)
-
-        // Cloud account refresh and WorkManager scheduling are optional startup work.
-        // Wait until the first frame so network/auth setup cannot delay the player UI.
-        lifecycleScope.launch {
-            withFrameNanos { }
-            try {
-                withContext(Dispatchers.IO) {
-                    container.cloudAccount.refresh()
-                    if (container.cloudAccount.state.value.email != null) {
-                        runCatching { CloudSyncScheduler.schedule(this@MainActivity) }
-                            .onFailure { Log.w(TAG, "Unable to schedule optional cloud sync", it) }
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w(TAG, "Optional cloud account refresh failed; offline playback remains available", error)
-            }
-        }
         var isCustomizationReady by mutableStateOf(false)
         var initialCustomization by mutableStateOf(FullCustomizationState())
 
@@ -226,12 +202,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val container = (application as MeowMelodyApp).container
-        container.cloudAccount.handleDeepLink(intent)
-        lifecycleScope.launch {
-            delay(1200L)
-            container.cloudAccount.refresh()
-            if (container.cloudAccount.state.value.email != null) CloudSyncScheduler.schedule(this@MainActivity)
-        }
         if (intent.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
                 (application as MeowMelodyApp).container.playbackController.playSingleUri(uri, "Audio File")
@@ -253,9 +223,6 @@ private fun MeowMelodyRootApp(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
-    val cloudAccount by container.cloudAccount.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { container.cloudAccount.refresh() }
-
 
     val audioPermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -415,9 +382,6 @@ private fun MeowMelodyRootApp(
     var showEqualizer by remember { mutableStateOf(false) }
     var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
     var trackForMetadata by remember { mutableStateOf<Track?>(null) }
-    var metadataSuggestions by remember { mutableStateOf<List<RemoteMetadataSuggestion>>(emptyList()) }
-    var metadataSearchLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(trackForMetadata?.id) { metadataSuggestions = emptyList(); metadataSearchLoading = false }
     var pendingExportPlaylist by remember { mutableStateOf<Pair<Playlist, List<Track>>?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
@@ -868,30 +832,6 @@ private fun MeowMelodyRootApp(
                         statusMessage = "Lyrics folder cleared"
                     }
                 },
-                cloudConfigured = cloudAccount.configured,
-                cloudAccountEmail = cloudAccount.email,
-                cloudStatus = cloudAccount.message,
-                cloudBusy = cloudAccount.busy,
-                onCloudSignIn = {
-                    scope.launch {
-                        runCatching { container.cloudAccount.signInWithGoogle() }
-                            .onFailure { container.cloudAccount.setMessage(it.message ?: "Google sign-in failed.") }
-                    }
-                },
-                onCloudSignOut = {
-                    scope.launch {
-                        runCatching { container.cloudAccount.signOut() }
-                        CloudSyncScheduler.cancel(context)
-                    }
-                },
-                onCloudSyncNow = {
-                    scope.launch {
-                        container.cloudAccount.setMessage("Syncing your cloud library…", busy = true)
-                        val result = container.cloudSyncRepository.syncNow()
-                        result.onSuccess { container.cloudAccount.setMessage(it) }
-                            .onFailure { container.cloudAccount.setMessage(it.message ?: "Cloud sync failed.") }
-                    }
-                },
             )
             NavDestinationId.EQUALIZER -> EqualizerScreen(
                 hardwareState = audioHwState,
@@ -1307,25 +1247,7 @@ private fun MeowMelodyRootApp(
                             statusMessage = res.message
                         }
                     },
-                    onDismiss = { trackForMetadata = null; metadataSuggestions = emptyList() },
-                    onlineSuggestions = metadataSuggestions,
-                    isSearchingOnline = metadataSearchLoading,
-                    onSearchOnline = {
-                        scope.launch {
-                            metadataSearchLoading = true
-                            metadataSuggestions = runCatching { container.remoteMetadataRepository.search(target) }.getOrDefault(emptyList())
-                            metadataSearchLoading = false
-                            if (metadataSuggestions.isEmpty()) statusMessage = "No matching online metadata was found."
-                        }
-                    },
-                    onApplyOnlineSuggestion = { suggestion ->
-                        scope.launch {
-                            container.remoteMetadataRepository.apply(target, suggestion)
-                            statusMessage = "Online metadata applied. Local artwork remains preferred."
-                            trackForMetadata = null
-                            metadataSuggestions = emptyList()
-                        }
-                    }
+                    onDismiss = { trackForMetadata = null }
                 )
             }
 

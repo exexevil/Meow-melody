@@ -156,7 +156,7 @@ fun TrackEntity.toDomain(meta: TrackUserMetaEntity?): Track {
         fileName = fileName,
         dateAddedSec = dateAddedSec,
         dateModifiedSec = dateModifiedSec,
-        artworkUri = artworkUri ?: meta?.remoteArtworkUrl,
+        artworkUri = artworkUri,
         volumeName = volumeName,
         isFavorite = meta?.isFavorite ?: false,
         isHidden = meta?.isHidden ?: false,

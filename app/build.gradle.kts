@@ -19,15 +19,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        val configuredSupabaseUrl = providers.gradleProperty("supabaseUrl")
-            .orElse(providers.environmentVariable("SUPABASE_URL")).getOrElse("")
-        val configuredSupabaseKey = providers.gradleProperty("supabaseAnonKey")
-            .orElse(providers.environmentVariable("SUPABASE_ANON_KEY")).getOrElse("")
-        buildConfigField("String", "SUPABASE_URL", quotedBuildConfig(configuredSupabaseUrl))
-        buildConfigField("String", "SUPABASE_ANON_KEY", quotedBuildConfig(configuredSupabaseKey))
         buildConfigField("String", "VERCEL_API_BASE", quotedBuildConfig("https://meow-melody.vercel.app"))
-        manifestPlaceholders["supabaseAuthScheme"] = "meowmelody"
-        manifestPlaceholders["supabaseAuthHost"] = "login"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -139,9 +131,6 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.palette.ktx)
     implementation(libs.androidx.profileinstaller)
-    implementation(libs.androidx.work.runtime.ktx)
-    implementation(platform(libs.supabase.bom))
-    implementation(libs.supabase.auth)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)

@@ -124,8 +124,9 @@ abstract class AppDatabase : RoomDatabase() {
 
 
         /**
-         * Adds cross-device playlist identity and remote metadata without rewriting local audio rows.
-         * Legacy playlists receive deterministic IDs so their identity survives app upgrades.
+         * Historical v3-to-v4 migration. Its cloud identity and remote metadata columns
+         * remain in the Room schema for existing installs, but current app code no longer
+         * reads or writes them. Keeping the migration avoids destructive database upgrades.
          */
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
