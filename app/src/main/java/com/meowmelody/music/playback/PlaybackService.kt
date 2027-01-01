@@ -68,8 +68,7 @@ import kotlinx.coroutines.launch
  * Architecture highlights:
  * - Zero volume normalization / ReplayGain: outputs faithful audio with optional user EQ/effects.
  * - Real [BalanceAndMonoAudioProcessor] + read-only [TeeAudioProcessor] in both decks.
- * - Preserves battery-friendly [TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED]
- *   whenever no visualizer consumer is active.
+ * - Preserves battery-friendly audio offload only when neither PCM visualization nor speaker VBE needs PCM.
  * - Explicit [PlaybackHelpers.CrossfadeStateMachine] with cancellation-safe `finally` cleanup.
  * - Meaningful listening threshold via [PlaybackHelpers.PlayCountTracker] (ignores rapid skips).
  * - Media3 playback resumption with saved-queue restoration and offline voice-search resolution.
@@ -107,6 +106,8 @@ class PlaybackService : MediaLibraryService() {
     private var baseUserVolume = 1f
     private var fadeVolumeScale = 1f
     private var visualizerRequestedActive = false
+    private var defaultSoundEnhancementEnabled = true
+    private var defaultSoundEnhancementOutput = AudioOutputTarget.SPEAKER
     private var hasPausedOnceThisSession = false
     private var consecutiveErrorCount = 0
     private var lastRetriedMediaId: String? = null
@@ -489,12 +490,16 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Disables compressed audio offload ONLY while a visualizer/reactive background consumer
-     * actively needs PCM frames. Preserves battery-saving offload mode when idle.
+     * Media3's AudioProcessor chain is PCM-only. Disable compressed offload while the
+     * speaker virtual-bass processor or a visualizer needs PCM; retain offload for external
+     * outputs when no PCM consumer is active.
      */
     private fun applyAudioOffloadPreference(visualizerNeedsPcm: Boolean) {
         visualizerRequestedActive = visualizerNeedsPcm
-        val offloadMode = if (visualizerNeedsPcm) {
+        val speakerEnhancementNeedsPcm = defaultSoundEnhancementEnabled &&
+            defaultSoundEnhancementOutput == AudioOutputTarget.SPEAKER
+        val pcmProcessingRequired = visualizerNeedsPcm || speakerEnhancementNeedsPcm
+        val offloadMode = if (pcmProcessingRequired) {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
         } else {
             TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
@@ -873,6 +878,9 @@ class PlaybackService : MediaLibraryService() {
                     crossfadeSoundEnhancementProcessor.setOutputTarget(output)
                     mainSoundEnhancementProcessor.setEqBassMix(eqBassMix)
                     crossfadeSoundEnhancementProcessor.setEqBassMix(eqBassMix)
+                    defaultSoundEnhancementEnabled = enabled
+                    defaultSoundEnhancementOutput = output
+                    applyAudioOffloadPreference(visualizerNeedsPcm = visualizerRequestedActive)
                 }
                 CMD_SET_PLAYBACK_VOLUME -> {
                     baseUserVolume = PlaybackVolumeMath.clamp(
