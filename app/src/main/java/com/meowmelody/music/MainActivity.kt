@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -252,6 +253,9 @@ private fun MeowMelodyRootApp(
 
     // Lifecycle-aware, background-computed library state with strict invalidation boundaries
     val library by libraryViewModel.libraryState.collectAsStateWithLifecycle()
+    // Give Macrobenchmark and ART a meaningful fully-drawn signal once the cached library
+    // is ready, or immediately when the permission screen itself is usable.
+    ReportDrawnWhen { library.isLoaded || !hasAudioPermission }
     val playlists by libraryViewModel.playlistsState.collectAsStateWithLifecycle()
     val excludedFolders by libraryViewModel.excludedFoldersState.collectAsStateWithLifecycle()
     val recentSearches by libraryViewModel.searchHistoryState.collectAsStateWithLifecycle()
