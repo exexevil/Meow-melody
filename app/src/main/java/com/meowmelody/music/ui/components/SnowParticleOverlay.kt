@@ -28,7 +28,8 @@ private data class SnowflakeSeed(
     val radiusDp: Float,
     val speed: Float,
     val swaySpeed: Float,
-    val phase: Float
+    val phase: Float,
+    val style: Int
 )
 
 internal data class SnowAnimationPolicy(
@@ -51,16 +52,15 @@ internal fun resolveSnowAnimationPolicy(
     fullPerformanceMode: Boolean = false
 ): SnowAnimationPolicy {
     val baseCount = when {
-        fullPerformanceMode -> 88
-        tier == DeviceTier.LOW_END -> 20
-        tier == DeviceTier.MID_RANGE -> 34
-        else -> 44
+        fullPerformanceMode -> 56
+        tier == DeviceTier.LOW_END -> 18
+        tier == DeviceTier.MID_RANGE -> 40
+        else -> 48
     }
     val baseFps = when {
-        fullPerformanceMode -> 60
-        tier == DeviceTier.LOW_END -> 20
-        tier == DeviceTier.MID_RANGE -> 28
-        else -> 30
+        fullPerformanceMode -> 35
+        tier == DeviceTier.LOW_END -> 24
+        else -> 35
     }
     val fps = when {
         fullPerformanceMode -> baseFps
@@ -121,10 +121,11 @@ fun SnowParticleOverlay(
             SnowflakeSeed(
                 x = ((index * 73 + 19) % 997) / 997f,
                 y = ((index * 193 + 51) % 991) / 991f,
-                radiusDp = 0.9f + ((index * 7) % 10) / 10f,
-                speed = 0.55f + ((index * 13) % 17) / 18f,
-                swaySpeed = 0.55f + ((index * 11) % 19) / 12f,
-                phase = (index * 2.3999632f) % (2f * PI.toFloat())
+                radiusDp = 0.65f + ((index * 7 + 3) % 13) / 10f,
+                speed = 0.62f + ((index * 13) % 17) / 18f,
+                swaySpeed = 0.42f + ((index * 11) % 19) / 12f,
+                phase = (index * 2.3999632f) % (2f * PI.toFloat()),
+                style = index % 5
             )
         }
     }
@@ -154,26 +155,45 @@ fun SnowParticleOverlay(
         if (width <= 0f || height <= 0f) return@Canvas
         val time = if (policy.shouldAnimate) elapsedSeconds.floatValue else 0f
 
-        for (seed in seeds) {
+        seeds.forEach { seed ->
             val radius = seed.radiusDp * density
-            val travel = height + radius * 2.4f
-            val y = ((seed.y * travel + time * (15f + seed.speed * 25f)) % travel) - radius
-            val sway = sin(time * seed.swaySpeed + seed.phase) * width * 0.006f
-            val x = (seed.x * width + sway).coerceIn(-radius, width + radius)
-            val shimmer = sin(time * (1.2f + seed.swaySpeed) + seed.phase) * 0.5f + 0.5f
-            val alpha = 0.20f + shimmer * 0.16f
+            val depth = (0.48f + seed.radiusDp / 2.8f).coerceIn(0.55f, 1.18f)
+            val travel = height + radius * 2.5f
+            val rawY = seed.y * travel + time * (13f + seed.speed * 20f) * depth
+            val y = (rawY % travel) - radius
+            val breeze = sin(time * 0.34f + seed.phase) * width * 0.010f
+            val sway = sin(time * seed.swaySpeed + seed.phase) * width * 0.0045f
+            val drift = time * (-0.22f + ((seed.style * 5) % 11) / 25f) * (2.5f + depth * 2f)
+            val x = ((seed.x * width + breeze + sway + drift) % width + width) % width
+            val shimmer = sin(time * (0.9f + seed.swaySpeed * 0.35f) + seed.phase) * 0.5f + 0.5f
+            val alpha = (0.22f + shimmer * 0.22f) * depth
             val center = Offset(x, y)
+            val snowWhite = Color(0xFFEAF5FF)
 
+            // Keep the halo sparse to avoid expensive full-screen transparent overdraw.
+            if (seed.style == 0 && radius >= 1.4f * density) {
+                drawCircle(
+                    color = Color(0xFF9BCFFF).copy(alpha = alpha * 0.10f),
+                    radius = radius * 2.1f,
+                    center = center
+                )
+            }
             drawCircle(
-                color = Color(0xFF9BCFFF).copy(alpha = alpha * 0.23f),
-                radius = radius * 2.8f,
+                color = snowWhite.copy(alpha = if (seed.style == 1 || seed.style == 4) alpha * 0.78f else alpha),
+                radius = if (seed.style == 1 || seed.style == 4) radius * 0.72f else radius,
                 center = center
             )
-            drawCircle(
-                color = Color(0xFFEAF5FF).copy(alpha = alpha),
-                radius = radius,
-                center = center
-            )
+
+            // Only a small subset receives a crystal silhouette; no blur or extra composables.
+            if (seed.style == 0 && radius >= 1.4f * density) {
+                val arm = radius * 1.85f
+                val diagonal = arm * 0.866f
+                val stroke = (radius * 0.22f).coerceAtLeast(0.55f * density)
+                val crystalColor = snowWhite.copy(alpha = alpha * 0.72f)
+                drawLine(crystalColor, Offset(x, y - arm), Offset(x, y + arm), stroke)
+                drawLine(crystalColor, Offset(x - diagonal, y - arm * 0.5f), Offset(x + diagonal, y + arm * 0.5f), stroke)
+                drawLine(crystalColor, Offset(x - diagonal, y + arm * 0.5f), Offset(x + diagonal, y - arm * 0.5f), stroke)
+            }
         }
     }
 }
