@@ -227,6 +227,10 @@ fun NowPlayingScreen(
                 onToggleLyrics = toggleLyrics,
                 onFetchOnlineLyrics = onFetchOnlineLyrics,
                 isOnlineLyricsLoading = isOnlineLyricsLoading,
+                onSearchOnlineAlternatives = onSearchOnlineAlternatives,
+                onlineLyricsAlternatives = onlineLyricsAlternatives,
+                isSearchingOnlineAlternatives = isSearchingOnlineAlternatives,
+                onSelectOnlineAlternative = onSelectOnlineAlternative,
                 onEditLyrics = { showLyricsEditor = true },
                 onImportLyrics = onImportLyrics,
                 onAdjustLyricsOffset = onAdjustLyricsOffset,
@@ -819,7 +823,7 @@ internal fun LyricsPanel(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Local lyrics are checked first. Search online or add an LRC file.",
+                        "Online lyrics are matched by title only. If no exact title match is available, choose an alternative version.",
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
