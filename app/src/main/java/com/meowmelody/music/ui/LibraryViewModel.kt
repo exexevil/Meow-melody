@@ -25,6 +25,7 @@ import com.meowmelody.music.domain.NavDestinationId
 import com.meowmelody.music.domain.Playlist
 import com.meowmelody.music.domain.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
@@ -250,6 +251,7 @@ class LibraryViewModel(
      * Room-backed Songs paging. Placeholders preserve absolute indexes for the alphabet rail
      * and saved-song scroll anchor while pages are loaded on demand.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     val pagedSongs: Flow<PagingData<TrackEntity>> = container.preferences.songSortFlow
         .flatMapLatest { sortOrder ->
             Pager(
