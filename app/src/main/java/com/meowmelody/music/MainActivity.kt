@@ -764,7 +764,9 @@ private fun MeowMelodyRootApp(
                 onAddToQueue = { container.playbackController.addToQueue(it) },
                 onAddToPlaylist = { trackForPlaylist = listOf(it) },
                 onEditMetadata = { trackForMetadata = it },
-                searchIndex = library.searchIndex
+                searchIndex = library.searchIndex,
+                onPlayNext = { container.playbackController.addNext(it) },
+                onToggleHide = toggleHide
             )
             NavDestinationId.QUEUE -> QueueScreen(
                 queue = playbackMeta.queue,
