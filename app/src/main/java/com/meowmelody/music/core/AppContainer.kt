@@ -12,6 +12,9 @@ import com.meowmelody.music.domain.PerformanceMode
 import com.meowmelody.music.library.LyricsRepository
 import com.meowmelody.music.library.MediaStoreScanner
 import com.meowmelody.music.library.MetadataEditor
+import com.meowmelody.music.library.RemoteMetadataRepository
+import com.meowmelody.music.cloud.CloudAccountRepository
+import com.meowmelody.music.cloud.CloudSyncRepository
 import com.meowmelody.music.playback.PlaybackController
 import com.meowmelody.music.playback.QueueRepository
 
@@ -22,6 +25,9 @@ class AppContainer(context: Context) {
     val preferences: PreferencesRepository by lazy { PreferencesRepository(appContext) }
     val scanner: MediaStoreScanner by lazy { MediaStoreScanner(appContext, database, preferences) }
     val metadataEditor: MetadataEditor by lazy { MetadataEditor(appContext, database) }
+    val remoteMetadataRepository: RemoteMetadataRepository by lazy { RemoteMetadataRepository(appContext, database) }
+    val cloudAccount: CloudAccountRepository by lazy { CloudAccountRepository(appContext) }
+    val cloudSyncRepository: CloudSyncRepository by lazy { CloudSyncRepository(appContext, this) }
     val lyricsRepository: LyricsRepository by lazy { LyricsRepository(appContext, database) }
     val queueRepository: QueueRepository by lazy { QueueRepository(database) }
     val backupManager: BackupManager by lazy { BackupManager(appContext, database, preferences) }

@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SearchHistoryEntity::class,
         PlayHistoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -122,6 +122,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+
+        /**
+         * Adds cross-device playlist identity and remote metadata without rewriting local audio rows.
+         * Legacy playlists receive deterministic IDs so their identity survives app upgrades.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `cloudId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE `playlists` SET `cloudId` = 'legacy_' || `id` WHERE `cloudId` = ''")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_playlists_cloudId` ON `playlists` (`cloudId`)")
+                db.execSQL("ALTER TABLE `track_metadata_override` ADD COLUMN `musicBrainzRecordingId` TEXT")
+                db.execSQL("ALTER TABLE `track_metadata_override` ADD COLUMN `musicBrainzReleaseId` TEXT")
+                db.execSQL("ALTER TABLE `track_metadata_override` ADD COLUMN `remoteArtworkUrl` TEXT")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -132,7 +148,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "meow_melody.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

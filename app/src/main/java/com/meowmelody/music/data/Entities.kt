@@ -53,16 +53,20 @@ data class TrackUserMetaEntity(
     val customArtist: String? = null,
     val customAlbum: String? = null,
     val customGenre: String? = null,
-    val customYear: Int? = null
+    val customYear: Int? = null,
+    val musicBrainzRecordingId: String? = null,
+    val musicBrainzReleaseId: String? = null,
+    val remoteArtworkUrl: String? = null
 )
 
-@Entity(tableName = "playlists")
+@Entity(tableName = "playlists", indices = [Index(value = ["cloudId"], unique = true)])
 data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
     val description: String = "",
     val createdAtMs: Long,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    val cloudId: String = java.util.UUID.randomUUID().toString()
 )
 
 @Entity(
@@ -152,7 +156,7 @@ fun TrackEntity.toDomain(meta: TrackUserMetaEntity?): Track {
         fileName = fileName,
         dateAddedSec = dateAddedSec,
         dateModifiedSec = dateModifiedSec,
-        artworkUri = artworkUri,
+        artworkUri = artworkUri ?: meta?.remoteArtworkUrl,
         volumeName = volumeName,
         isFavorite = meta?.isFavorite ?: false,
         isHidden = meta?.isHidden ?: false,
