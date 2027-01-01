@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 
 data class LibraryDerivedState(
@@ -131,7 +132,8 @@ class LibraryViewModel(
     val libraryState: StateFlow<LibraryDerivedState> = combine(
         container.database.trackDao().observeAllTracks().distinctUntilChanged(),
         container.database.trackDao().observeAllUserMeta().distinctUntilChanged()
-    ) { trackEntities, userMetaEntities ->
+    ) { trackEntities, userMetaEntities -> trackEntities to userMetaEntities }
+        .transform { (trackEntities, userMetaEntities) ->
         val metaMap = HashMap<Long, TrackUserMetaEntity>(userMetaEntities.size * 2 + 1)
         var structuralMetaHash = 1
         var favoritesHash = 1
@@ -171,6 +173,7 @@ class LibraryViewModel(
         val trackMap = HashMap<Long, Track>(allTracks.size * 2 + 1)
         for (t in allTracks) trackMap[t.id] = t
 
+        val firstHydration = cache.trackEntitiesRef == null
         val structuralChanged = cache.trackEntitiesRef != trackEntities ||
             cache.structuralMetaHash != structuralMetaHash
 
@@ -179,6 +182,21 @@ class LibraryViewModel(
             cache.trackEntitiesRef = trackEntities
             cache.structuralMetaHash = structuralMetaHash
             cache.visibleTracks = visible
+
+            // Publish the durable Room snapshot before expensive secondary indexes are built.
+            // Songs can render from cached rows immediately; album/artist/genre/search indexes
+            // follow in the same background flow without delaying the first fully-drawn frame.
+            if (firstHydration) {
+                emit(
+                    LibraryDerivedState(
+                        allTracks = allTracks,
+                        visibleTracks = visible,
+                        trackMap = trackMap,
+                        isLoaded = true
+                    )
+                )
+            }
+
             cache.albums = LibraryLogic.groupAlbums(visible)
             cache.artists = LibraryLogic.groupArtists(visible)
             cache.genres = LibraryLogic.groupGenres(visible)
@@ -226,7 +244,7 @@ class LibraryViewModel(
             mostPlayed = cache.mostPlayed
         }
 
-        LibraryDerivedState(
+        emit(LibraryDerivedState(
             allTracks = allTracks,
             visibleTracks = visibleTracks,
             albums = cache.albums,
@@ -241,7 +259,7 @@ class LibraryViewModel(
             trackMap = trackMap,
             searchIndex = cache.searchIndex,
             isLoaded = true
-        )
+        ))
     }
         .flowOn(Dispatchers.Default)
         .stateIn(
