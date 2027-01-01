@@ -813,13 +813,13 @@ fun SettingsScreen(
                 }
             }
             // 10. Accessibility & Performance
-            if (shouldShow(SettingsCategory.ACCESSIBILITY, "performance mode full performance 60 fps adaptive low power reduced motion haptics")) {
+            if (shouldShow(SettingsCategory.ACCESSIBILITY, "performance mode full performance balanced reduced performance reduced motion haptics")) {
                 item(key = "cat_accessibility") {
                     SettingsCard("9. Accessibility & Performance") {
                         Text("Performance Mode ($performanceLabel)", style = MaterialTheme.typography.labelMedium)
                         LazyRow(
                             flingBehavior = currentMeowFlingBehavior(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(PerformanceMode.entries) { mode ->
+                            items(listOf(PerformanceMode.FULL_PERFORMANCE, PerformanceMode.BALANCED, PerformanceMode.REDUCED_PERFORMANCE)) { mode ->
                                 FilterChip(
                                     selected = customization.performanceMode == mode,
                                     onClick = { onUpdateCustomization { it.copy(performanceMode = mode) } },
@@ -834,9 +834,9 @@ fun SettingsScreen(
                         }
                         Text(
                             if (customization.performanceMode == PerformanceMode.FULL_PERFORMANCE) {
-                                "Full Performance raises app visual targets up to 60 FPS and bypasses adaptive device-tier and Battery Saver caps. It can increase battery use and device temperature. Android thermal protection, lifecycle handling, and Reduced Motion remain respected."
+                                "Full Performance prioritizes visual smoothness with higher animation targets. It can increase battery use and device temperature; Android thermal protection and Reduced Motion remain respected."
                             } else {
-                                "Auto mode detects device capability to balance scrolling, artwork memory, and animated effects. Full Performance is an opt-in higher-power mode; choose Auto for adaptive behavior and lower heat and battery use."
+                                "Balanced keeps visual effects and scrolling workload moderate. Reduced Performance lowers animation workload and memory pressure for smoother operation on constrained devices. Snowfall is an independent ambient effect and never reacts to music."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
