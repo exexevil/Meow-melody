@@ -13,8 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
-import java.text.Normalizer
 import java.net.URL
+import java.text.Normalizer
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -136,71 +136,27 @@ class LyricsRepository(
      * Fetches online lyrics only after the user opens the Lyrics panel or explicitly retries.
      * Existing Room, SAF and sidecar lyrics always take priority.
      */
-    suspend fun loadOnlineLyricsForTrack(track: Track): TrackLyrics? = withContext(Dispatchers.IO) {
+    suspend fun loadOnlineLyricsForTrack(track: Track): TrackLyrics? {
         val local = loadLyricsForTrack(track)
-        if (local != null) return@withContext local
+        if (local != null) return local
 
-        val preferences = context.getSharedPreferences("remote_lyrics", Context.MODE_PRIVATE)
-        if (System.currentTimeMillis() < preferences.getLong("lrclib_retry_not_before_ms", 0L)) {
-            return@withContext null
+        // Search the existing title-only endpoint, then auto-apply only a single exact title match.
+        // Artist, album and duration metadata are never used to confirm an online lyrics record.
+        val requestedTitle = normalizeLyricsTitle(track.title)
+        if (requestedTitle.isBlank()) return null
+
+        val exactMatches = searchOnlineLyrics(track).filter {
+            normalizeLyricsTitle(it.trackName) == requestedTitle
         }
+        if (exactMatches.size != 1) return null
 
-        // Online confirmation is title-only; local track metadata is not required.
-        val query = "?track=" + Uri.encode(track.title.trim())
-
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (URL("https://meow-melody.vercel.app/api/lyrics$query").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 6_000
-                readTimeout = 8_000
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "MEOW MELODY Android/1.0")
-            }
-
-            val status = connection.responseCode
-            if (status == 429 || status == 503) {
-                val retryAfter = connection.getHeaderField("Retry-After")
-                val retryDelayMs = parseRetryAfterDelay(retryAfter)
-                preferences.edit()
-                    .putLong("lrclib_retry_not_before_ms", System.currentTimeMillis() + retryDelayMs)
-                    .apply()
-                return@withContext null
-            }
-            if (status == HttpURLConnection.HTTP_NOT_FOUND) return@withContext null
-            if (status != HttpURLConnection.HTTP_OK) return@withContext null
-
-            val responseText = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val root = JSONObject(responseText)
-            if (!root.optBoolean("found", false)) return@withContext null
-            val payload = root.optJSONObject("lyrics") ?: return@withContext null
-
-            val synced = payload.optString("syncedLyrics", "")
-                .takeIf { it.isNotBlank() && it != "null" }
-            val plain = payload.optString("plainLyrics", "")
-                .takeIf { it.isNotBlank() && it != "null" }
-            val rawLyrics = synced ?: plain ?: return@withContext null
-            val source = if (synced != null) "LRCLIB Synced" else "LRCLIB Plain"
-
-            val cached = LyricsCacheEntity(
-                trackId = track.id,
-                rawText = rawLyrics,
-                sourceLabel = source,
-                updatedAtMs = System.currentTimeMillis()
-            )
-            database.extrasDao().upsertLyrics(cached)
-            LibraryLogic.parseLyrics(track.id, rawLyrics, source)
-        } catch (_: Exception) {
-            null
-        } finally {
-            connection?.disconnect()
-        }
+        // The ID endpoint returns the full lyrics payload and is also used by manual selection.
+        return loadOnlineLyricsById(track, exactMatches.single().id)
     }
 
-
     /**
-     * Searches LRCLIB alternatives only after an explicit user action.
-     * The Vercel endpoint caches provider responses and applies upstream retry handling.
+     * Searches LRCLIB by title and returns selectable records that contain lyrics.
+     * Exact title matches are ordered first; non-exact results remain user-selected alternatives.
      */
     suspend fun searchOnlineLyrics(track: Track): List<OnlineLyricsCandidate> = withContext(Dispatchers.IO) {
         val preferences = context.getSharedPreferences("remote_lyrics", Context.MODE_PRIVATE)
