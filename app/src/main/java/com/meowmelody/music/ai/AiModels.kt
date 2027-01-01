@@ -171,7 +171,10 @@ data class TrackOverrideSnapshotEntry(
     val customArtist: String?,
     val customAlbum: String?,
     val customGenre: String?,
-    val customYear: Int?
+    val customYear: Int?,
+    val musicBrainzRecordingId: String?,
+    val musicBrainzReleaseId: String?,
+    val remoteArtworkUrl: String?
 )
 
 data class LibraryAssistantUndoSnapshot(
