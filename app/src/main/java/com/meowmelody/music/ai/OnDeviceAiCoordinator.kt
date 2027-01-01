@@ -125,7 +125,10 @@ class OnDeviceAiCoordinator(
                     customArtist = base.customArtist,
                     customAlbum = base.customAlbum,
                     customGenre = base.customGenre,
-                    customYear = base.customYear
+                    customYear = base.customYear,
+                    musicBrainzRecordingId = base.musicBrainzRecordingId,
+                    musicBrainzReleaseId = base.musicBrainzReleaseId,
+                    remoteArtworkUrl = base.remoteArtworkUrl
                 )
 
                 dao.upsertUserMeta(
@@ -153,23 +156,30 @@ class OnDeviceAiCoordinator(
             database.withTransaction {
                 val dao = database.trackDao()
                 for (entry in snapshot.entries) {
-                    dao.upsertUserMeta(
-                        TrackUserMetaEntity(
-                            trackId = entry.trackId,
-                            isFavorite = entry.isFavorite,
-                            isHidden = entry.isHidden,
-                            rating = entry.rating,
-                            playCount = entry.playCount,
-                            lastPlayedMs = entry.lastPlayedMs,
-                            personalTags = entry.personalTags,
-                            notes = entry.notes,
-                            customTitle = entry.customTitle,
-                            customArtist = entry.customArtist,
-                            customAlbum = entry.customAlbum,
-                            customGenre = entry.customGenre,
-                            customYear = entry.customYear
+                    if (entry.hadRow) {
+                        dao.upsertUserMeta(
+                            TrackUserMetaEntity(
+                                trackId = entry.trackId,
+                                isFavorite = entry.isFavorite,
+                                isHidden = entry.isHidden,
+                                rating = entry.rating,
+                                playCount = entry.playCount,
+                                lastPlayedMs = entry.lastPlayedMs,
+                                personalTags = entry.personalTags,
+                                notes = entry.notes,
+                                customTitle = entry.customTitle,
+                                customArtist = entry.customArtist,
+                                customAlbum = entry.customAlbum,
+                                customGenre = entry.customGenre,
+                                customYear = entry.customYear,
+                                musicBrainzRecordingId = entry.musicBrainzRecordingId,
+                                musicBrainzReleaseId = entry.musicBrainzReleaseId,
+                                remoteArtworkUrl = entry.remoteArtworkUrl
+                            )
                         )
-                    )
+                    } else {
+                        dao.deleteUserMeta(entry.trackId)
+                    }
                 }
             }
             snapshot.entries.size
