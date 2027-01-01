@@ -4,7 +4,7 @@ function normalizeTitle(value) {
   return String(value ?? "")
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\\p{L}\\p{N}]/gu, "");
+    .replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 function normalizeLyrics(record) {
@@ -39,7 +39,7 @@ export default async function handler(req, res) {
 
   let lookup;
   if (id) {
-    if (!/^\\d{1,12}$/.test(id)) return res.status(400).json({ error: "id must be numeric" });
+    if (!/^\d{1,12}$/.test(id)) return res.status(400).json({ error: "id must be numeric" });
     lookup = { path: `/api/get/${id}`, params: {} };
   } else {
     if (!track) {
