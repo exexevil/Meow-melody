@@ -53,6 +53,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -202,6 +203,7 @@ fun KawaiiNowPlayingContent(
             animateParticles = motionCfg.animateParticles && metadataState.isPlaying,
             frameStepMs = motionCfg.frameStepMs,
             beatPulseProvider = { featuresState.value.beatPulse },
+            energyProvider = { featuresState.value.energyEnvelope },
             cloudColor = palette.cloudColor,
             heartColor = palette.heartColor,
             starColor = palette.starColor,
@@ -609,6 +611,7 @@ private fun KawaiiAmbientLayer(
     animateParticles: Boolean,
     frameStepMs: Int,
     beatPulseProvider: () -> Float,
+    energyProvider: () -> Float,
     cloudColor: Color,
     heartColor: Color,
     starColor: Color,
@@ -619,6 +622,7 @@ private fun KawaiiAmbientLayer(
 ) {
     val progressState = remember { mutableFloatStateOf(0f) }
     val displayBeatPulse = remember { mutableFloatStateOf(0f) }
+    val displayEnergy = remember { mutableFloatStateOf(0f) }
     val heartPath = remember { createMiniHeartPath() }
     val sparklePath = remember { createSparkleStarPath() }
 
@@ -626,6 +630,7 @@ private fun KawaiiAmbientLayer(
         if ((!animateClouds && !animateParticles) || frameStepMs <= 0) {
             progressState.floatValue = 0f
             displayBeatPulse.floatValue = 0f
+            displayEnergy.floatValue = 0f
             return@LaunchedEffect
         }
 
@@ -650,12 +655,46 @@ private fun KawaiiAmbientLayer(
                         attackSeconds = 0.025f,
                         releaseSeconds = 0.13f
                     )
+                    val targetEnergy = if (animateParticles) energyProvider() else 0f
+                    displayEnergy.floatValue = smoothVisualValue(
+                        displayEnergy.floatValue,
+                        targetEnergy,
+                        step.elapsedSeconds,
+                        attackSeconds = 0.055f,
+                        releaseSeconds = 0.19f
+                    )
                 }
             }
         }
     }
 
-    Canvas(modifier = modifier) {
+    Canvas(
+        modifier = modifier.drawWithCache {
+            val glowCenter = Offset(size.width * 0.5f, size.height * 0.42f)
+            val glowRadius = maxOf(size.width, size.height).coerceAtLeast(1f) * 0.86f
+            // The brush depends only on size and palette, so it is reused between animation frames.
+            val ambientGlowBrush = Brush.radialGradient(
+                colors = listOf(
+                    lavenderColor.copy(alpha = 0.72f),
+                    heartColor.copy(alpha = 0.24f),
+                    Color.Transparent
+                ),
+                center = glowCenter,
+                radius = glowRadius
+            )
+            onDrawBehind {
+                val glowAlpha = (
+                    0.035f + displayEnergy.floatValue * 0.12f + displayBeatPulse.floatValue * 0.10f
+                ).coerceIn(0.035f, 0.22f)
+                drawCircle(
+                    brush = ambientGlowBrush,
+                    center = glowCenter,
+                    radius = glowRadius,
+                    alpha = glowAlpha
+                )
+            }
+        }
+    ) {
         val w = size.width
         val h = size.height
         val progress = progressState.floatValue
