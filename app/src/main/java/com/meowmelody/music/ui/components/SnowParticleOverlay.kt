@@ -4,7 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +38,16 @@ internal data class SnowAnimationPolicy(
     val particleCount: Int,
     val targetFps: Int
 )
+
+/** Advances the animation clock without introducing a periodic phase reset. */
+internal fun advanceSnowAnimationTime(currentSeconds: Double, deltaSeconds: Float): Double {
+    val safeCurrent = currentSeconds.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val safeDelta = deltaSeconds.takeIf { it.isFinite() }
+        ?.coerceIn(0f, 0.10f)
+        ?.toDouble()
+        ?: 0.0
+    return safeCurrent + safeDelta
+}
 
 /** Snow is an ambient UI effect: its workload depends only on the selected performance mode
  * and system constraints. It never subscribes to playback, PCM, FFT, or visualizer state.
@@ -133,7 +143,7 @@ fun SnowParticleOverlay(
     }
 
     val density = LocalDensity.current.density
-    val elapsedSeconds = remember { mutableFloatStateOf(0f) }
+    val elapsedSeconds = remember { mutableDoubleStateOf(0.0) }
 
     LaunchedEffect(policy.shouldAnimate, policy.targetFps) {
         if (!policy.shouldAnimate) return@LaunchedEffect
@@ -143,7 +153,7 @@ fun SnowParticleOverlay(
                 val step = consumeFrameClock(lastFrameNs, frameTimeNs, policy.targetFps)
                 if (step != null) {
                     lastFrameNs = step.nextFrameNanos
-                    elapsedSeconds.floatValue = (elapsedSeconds.floatValue + step.elapsedSeconds) % 120f
+                    elapsedSeconds.doubleValue = advanceSnowAnimationTime(elapsedSeconds.doubleValue, step.elapsedSeconds)
                 }
             }
         }
@@ -155,19 +165,25 @@ fun SnowParticleOverlay(
         val width = size.width
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
-        val time = if (policy.shouldAnimate) elapsedSeconds.floatValue else 0f
+        val timeSeconds = if (policy.shouldAnimate) elapsedSeconds.doubleValue else 0.0
 
         seeds.forEach { seed ->
             val radius = seed.radiusDp * density
             val depth = (0.48f + seed.radiusDp / 2.8f).coerceIn(0.55f, 1.18f)
-            val travel = height + radius * 2.5f
-            val rawY = seed.y * travel + time * (13f + seed.speed * 20f) * depth
-            val y = (rawY % travel) - radius
-            val breeze = sin(time * 0.34f + seed.phase) * width * 0.010f
-            val sway = sin(time * seed.swaySpeed + seed.phase) * width * 0.0045f
-            val drift = time * seed.driftSpeed * (2.5f + depth * 2f)
+            val travel = (height + radius * 2.5f).toDouble()
+            val rawY = seed.y.toDouble() * travel +
+                timeSeconds * (13.0 + seed.speed.toDouble() * 20.0) * depth.toDouble()
+            val y = (rawY % travel).toFloat() - radius
+            val breeze = sin(timeSeconds * 0.34 + seed.phase.toDouble()).toFloat() * width * 0.010f
+            val sway = sin(timeSeconds * seed.swaySpeed.toDouble() + seed.phase.toDouble()).toFloat() *
+                width * 0.0045f
+            val drift = (
+                timeSeconds * seed.driftSpeed.toDouble() * (2.5 + depth.toDouble() * 2.0)
+            ).toFloat()
             val x = ((seed.x * width + breeze + sway + drift) % width + width) % width
-            val shimmer = sin(time * (0.9f + seed.swaySpeed * 0.35f) + seed.phase) * 0.5f + 0.5f
+            val shimmer = (
+                sin(timeSeconds * (0.9 + seed.swaySpeed.toDouble() * 0.35) + seed.phase.toDouble()) * 0.5 + 0.5
+            ).toFloat()
             val alpha = (0.22f + shimmer * 0.22f) * depth
             val center = Offset(x, y)
             val snowWhite = Color(0xFFEAF5FF)

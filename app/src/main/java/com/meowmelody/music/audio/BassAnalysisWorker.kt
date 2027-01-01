@@ -82,9 +82,13 @@ class BassAnalysisWorker(
                 }
 
                 val cached = withContext(Dispatchers.IO) {
-                    store.readValid(track.id, track.dateModifiedSec, track.sizeBytes)
+                    store.readCached(track.id, track.dateModifiedSec, track.sizeBytes)
                 }
-                if (cached != null) continue
+                // Successful profiles remain valid until the track changes. Failed decodes
+                // are suppressed temporarily, then become eligible for a fresh idle retry.
+                if (cached != null && !cached.isUnavailableRetryDue(System.currentTimeMillis())) {
+                    continue
+                }
 
                 val profile = try {
                     withContext(Dispatchers.IO) {
