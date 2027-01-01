@@ -22,7 +22,11 @@ class BassProfileStore(context: Context) {
         directory.mkdirs()
     }
 
-    fun readValid(trackId: Long, modifiedSec: Long, sizeBytes: Long): BassAnalysisProfile? {
+    /**
+     * Reads a matching record, including an unavailable marker used by the worker's
+     * retry cooldown. This is not necessarily a profile that may affect playback.
+     */
+    fun readCached(trackId: Long, modifiedSec: Long, sizeBytes: Long): BassAnalysisProfile? {
         if (trackId <= 0L) return null
         val baseFile = File(directory, "$trackId.json")
         if (!baseFile.isFile) return null
@@ -38,6 +42,10 @@ class BassProfileStore(context: Context) {
             }
         }.getOrNull()
     }
+
+    /** Only successful analysis may influence playback output. */
+    fun readValid(trackId: Long, modifiedSec: Long, sizeBytes: Long): BassAnalysisProfile? =
+        readCached(trackId, modifiedSec, sizeBytes)?.takeIf { it.analysisAvailable }
 
     fun write(profile: BassAnalysisProfile) {
         require(profile.trackId > 0L)
