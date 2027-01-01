@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -117,6 +118,7 @@ import com.meowmelody.music.ui.screens.QueueScreen
 import com.meowmelody.music.ui.screens.SearchScreen
 import com.meowmelody.music.ui.screens.SettingsScreen
 import com.meowmelody.music.ui.screens.SongsScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -125,6 +127,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
+
+    private companion object {
+        const val TAG = "MeowMelodyMain"
+    }
 
     private var pendingExternalAudioUri: Uri? = null
 
@@ -138,10 +144,26 @@ class MainActivity : ComponentActivity() {
         }
 
         val container = (application as MeowMelodyApp).container
+
+        // OAuth callbacks must be consumed immediately, but the repository now ignores
+        // ordinary launcher/audio intents without constructing the optional Supabase client.
         container.cloudAccount.handleDeepLink(intent)
+
+        // Cloud account refresh and WorkManager scheduling are optional startup work.
+        // Wait until the first frame so network/auth setup cannot delay the player UI.
         lifecycleScope.launch {
-            container.cloudAccount.refresh()
-            if (container.cloudAccount.state.value.email != null) CloudSyncScheduler.schedule(this@MainActivity)
+            withFrameNanos { }
+            try {
+                container.cloudAccount.refresh()
+                if (container.cloudAccount.state.value.email != null) {
+                    runCatching { CloudSyncScheduler.schedule(this@MainActivity) }
+                        .onFailure { Log.w(TAG, "Unable to schedule optional cloud sync", it) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Optional cloud account refresh failed; offline playback remains available", error)
+            }
         }
         var isCustomizationReady by mutableStateOf(false)
         var initialCustomization by mutableStateOf(FullCustomizationState())
@@ -158,6 +180,12 @@ class MainActivity : ComponentActivity() {
                 if (hydrated != null) {
                     initialCustomization = hydrated
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // A transient DataStore read failure should fall back to defaults rather
+                // than leave startup hydration as an uncaught Activity-scope exception.
+                Log.w(TAG, "Could not hydrate saved appearance; using defaults", error)
             } finally {
                 isCustomizationReady = true
             }
