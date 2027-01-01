@@ -167,7 +167,11 @@ class AudioEffectsManager(context: Context) {
     }
 
     private fun refreshOutputDevice() {
-        val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        // Some OEM audio stacks can reject device enumeration during cold startup.
+        // Treat that as an unavailable capability instead of crashing the whole player.
+        val devices = runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrDefault(emptyArray())
         val output = when {
             devices.any {
                 it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
