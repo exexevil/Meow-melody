@@ -98,6 +98,6 @@ On an Android 13 (API 33) or later device or emulator, connect it with USB debug
 ./gradlew :baselineprofile:connectedDebugAndroidTest
 ```
 
-The first command records a release Baseline Profile from the startup/navigation journey. Commit the generated rules from app/src/main/generated/baselineProfiles/ so release builds can package them. The second command runs the Macrobenchmark scenarios. Use a physical phone for meaningful speed comparisons; emulator timing is useful for regression checks but is not representative of a user's device.
+The first command records a release Baseline Profile from the startup/navigation journey. Commit the generated rules from app/src/release/generated/baselineProfiles/ so release builds can package them (the exact variant source-set path is shown in Gradle output). The second command runs the Macrobenchmark scenarios. Use a physical phone for meaningful speed comparisons; emulator timing is useful for regression checks but is not representative of a user's device.
 
 Record median timeToInitialDisplayMs and timeToFullDisplayMs, plus frame timing P50/P90/P95/P99. Compare builds with and without the profile under the same device, Android version, battery/thermal state, and library contents. A successful compile alone does not prove a runtime speedup.
