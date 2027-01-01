@@ -46,6 +46,7 @@ private data class AudioParticleSeed(
 
 internal data class AudioReactiveParticlePolicy(
     val shouldAnimate: Boolean,
+    val shouldConsumeAudio: Boolean,
     val particleCount: Int,
     val targetFps: Int
 )
@@ -92,12 +93,14 @@ internal fun resolveAudioReactiveParticlePolicy(
         else -> baseCount
     }
 
+    val shouldAnimate = visible &&
+        isForeground &&
+        animationsEnabled &&
+        !reducedMotion
+
     return AudioReactiveParticlePolicy(
-        shouldAnimate = visible &&
-            isPlaying &&
-            isForeground &&
-            animationsEnabled &&
-            !reducedMotion,
+        shouldAnimate = shouldAnimate,
+        shouldConsumeAudio = shouldAnimate && isPlaying,
         particleCount = particleCount,
         targetFps = targetFps
     )
@@ -152,23 +155,24 @@ fun AudioReactiveParticleOverlay(
     }
 
     val currentDemandCallback by rememberUpdatedState(onConsumerDemandChanged)
-    DisposableEffect(policy.shouldAnimate) {
-        currentDemandCallback(policy.shouldAnimate)
+    val currentPlaybackPlaying by rememberUpdatedState(isPlaying)
+    DisposableEffect(policy.shouldConsumeAudio) {
+        currentDemandCallback(policy.shouldConsumeAudio)
         onDispose { currentDemandCallback(false) }
     }
 
     val audioFeatures = visualizerEngine.features.collectAsStateWithLifecycle()
     val elapsedSeconds = remember { mutableFloatStateOf(0f) }
+    val audioBlend = remember { mutableFloatStateOf(0f) }
     val displayBass = remember { mutableFloatStateOf(0f) }
     val displayMid = remember { mutableFloatStateOf(0f) }
     val displayTreble = remember { mutableFloatStateOf(0f) }
     val displayEnergy = remember { mutableFloatStateOf(0f) }
     val displayBeat = remember { mutableFloatStateOf(0f) }
-    val audioIsActive = remember { mutableStateOf(false) }
 
     LaunchedEffect(policy.shouldAnimate, policy.targetFps) {
         if (!policy.shouldAnimate) {
-            audioIsActive.value = false
+            audioBlend.floatValue = 0f
             displayBass.floatValue = 0f
             displayMid.floatValue = 0f
             displayTreble.floatValue = 0f
@@ -185,42 +189,50 @@ fun AudioReactiveParticleOverlay(
                     lastFrameNs = step.nextFrameNanos
                     val audio = audioFeatures.value
                     val dt = step.elapsedSeconds
+                    val audioIsPlaying = currentPlaybackPlaying && audio.isPlaying
 
-                    audioIsActive.value = audio.isPlaying
+                    // Blend audio reactivity in and out instead of abruptly switching motion modes.
+                    audioBlend.floatValue = smoothVisualValue(
+                        audioBlend.floatValue,
+                        if (audioIsPlaying) 1f else 0f,
+                        dt,
+                        attackSeconds = 0.42f,
+                        releaseSeconds = 0.68f
+                    )
                     displayBass.floatValue = smoothVisualValue(
                         displayBass.floatValue,
-                        if (audio.isPlaying) audio.bass else 0f,
+                        if (audioIsPlaying) audio.bass else 0f,
                         dt,
-                        attackSeconds = 0.035f,
-                        releaseSeconds = 0.17f
+                        attackSeconds = 0.055f,
+                        releaseSeconds = 0.30f
                     )
                     displayMid.floatValue = smoothVisualValue(
                         displayMid.floatValue,
-                        if (audio.isPlaying) audio.mid else 0f,
+                        if (audioIsPlaying) audio.mid else 0f,
                         dt,
-                        attackSeconds = 0.055f,
-                        releaseSeconds = 0.19f
+                        attackSeconds = 0.070f,
+                        releaseSeconds = 0.32f
                     )
                     displayTreble.floatValue = smoothVisualValue(
                         displayTreble.floatValue,
-                        if (audio.isPlaying) audio.treble else 0f,
+                        if (audioIsPlaying) audio.treble else 0f,
                         dt,
-                        attackSeconds = 0.025f,
-                        releaseSeconds = 0.12f
+                        attackSeconds = 0.045f,
+                        releaseSeconds = 0.26f
                     )
                     displayEnergy.floatValue = smoothVisualValue(
                         displayEnergy.floatValue,
-                        if (audio.isPlaying) audio.energyEnvelope else 0f,
+                        if (audioIsPlaying) audio.energyEnvelope else 0f,
                         dt,
-                        attackSeconds = 0.045f,
-                        releaseSeconds = 0.20f
+                        attackSeconds = 0.065f,
+                        releaseSeconds = 0.34f
                     )
                     displayBeat.floatValue = smoothVisualValue(
                         displayBeat.floatValue,
-                        if (audio.isPlaying) audio.beatPulse else 0f,
+                        if (audioIsPlaying) audio.beatPulse else 0f,
                         dt,
-                        attackSeconds = 0.022f,
-                        releaseSeconds = 0.13f
+                        attackSeconds = 0.030f,
+                        releaseSeconds = 0.25f
                     )
                     elapsedSeconds.floatValue =
                         (elapsedSeconds.floatValue + dt) % 600f
@@ -259,41 +271,50 @@ fun AudioReactiveParticleOverlay(
     Canvas(modifier = modifier) {
         val width = size.width
         val height = size.height
-        if (width <= 0f || height <= 0f || !audioIsActive.value) return@Canvas
+        if (width <= 0f || height <= 0f) return@Canvas
 
         val time = elapsedSeconds.floatValue
-        val bass = displayBass.floatValue
-        val mid = displayMid.floatValue
-        val treble = displayTreble.floatValue
-        val energy = displayEnergy.floatValue
-        val beat = displayBeat.floatValue
+        val audioMix = audioBlend.floatValue.coerceIn(0f, 1f)
+        val bass = displayBass.floatValue * audioMix
+        val mid = displayMid.floatValue * audioMix
+        val treble = displayTreble.floatValue * audioMix
+        val energy = displayEnergy.floatValue * audioMix
+        val beat = displayBeat.floatValue * audioMix
         val centerX = width * 0.5f
-        val centerY = height * 0.5f
 
         for (index in seeds.indices) {
             val seed = seeds[index]
             val depth = seed.depth
-            val orbitTime = time * (0.24f + mid * 0.52f) + seed.phase
+            // Per-particle, deterministic idle paths keep the field gently drifting without music.
+            // Audio features are layered over this base motion when playback resumes.
+            val orbitTime = time * (0.16f + mid * 0.58f) + seed.phase
             val pulseScale = 1f + beat * 0.12f + bass * 0.018f
 
             val baseX = centerX + (seed.x - 0.5f) * width * pulseScale
             val baseY = (seed.y * height +
-                time * (8f + seed.speed * 15f + bass * 7f) * depth) % height
+                time * (5.5f + seed.speed * 10f + bass * 7f) * depth) % height
 
-            val orbitX = sin(orbitTime) * width * (0.007f + mid * 0.027f) * depth
+            val orbitX = sin(orbitTime) * width * (0.005f + mid * 0.028f) * depth
             val orbitY = cos(orbitTime * 0.79f) * height * (0.004f + mid * 0.016f) * depth
-            val driftX = sin(time * (0.17f + seed.speed * 0.12f) + seed.phase) *
+            val driftX = sin(time * (0.13f + seed.speed * 0.10f) + seed.phase) *
                 width * (0.006f + abs(seed.drift) * 0.012f)
-            val rawX = baseX + orbitX + driftX
+            val idleX = sin(time * (0.11f + seed.speed * 0.09f) + seed.phase) *
+                width * (0.009f + abs(seed.drift) * 0.018f) +
+                cos(time * (0.07f + seed.twinkleSpeed * 0.025f) + seed.phase * 1.43f) *
+                width * 0.0045f
+            val idleY = cos(time * (0.09f + seed.speed * 0.07f) + seed.phase * 1.27f) *
+                height * 0.012f
+            val rawX = baseX + orbitX + driftX + idleX
             val x = ((rawX % width) + width) % width
-            val rawY = baseY + orbitY + sin(time * 0.31f + seed.phase) * height * 0.006f
+            val rawY = baseY + orbitY + idleY +
+                sin(time * 0.31f + seed.phase) * height * 0.006f
             val y = ((rawY % height) + height) % height
             val shimmer = (sin(time * seed.twinkleSpeed + seed.phase) * 0.5f + 0.5f)
                 .coerceIn(0f, 1f)
 
             val particleColor = palette[seed.colorIndex]
             val alpha = (
-                0.055f +
+                0.065f +
                     energy * 0.105f +
                     treble * shimmer * 0.075f +
                     beat * 0.025f
