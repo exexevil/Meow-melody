@@ -138,8 +138,8 @@ jobs:
           if-no-files-found: error
 
       # These checks run after APK artifacts have been safely uploaded.
-      - name: Run app unit tests and compile performance test module
-        run: ./gradlew :app:testDebugUnitTest :baselineprofile:compileDebugKotlin --no-daemon --stacktrace
+      - name: Run app unit tests and assemble Baseline Profile test module
+        run: ./gradlew :app:testDebugUnitTest :baselineprofile:assemble --no-daemon --stacktrace
 
       - name: Run Android Lint
         run: ./gradlew :app:lintDebug --no-daemon --stacktrace
