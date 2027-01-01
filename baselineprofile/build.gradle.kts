@@ -1,3 +1,5 @@
+import com.android.build.api.dsl.ManagedVirtualDevice
+
 plugins {
     alias(libs.plugins.android.test)
     alias(libs.plugins.kotlin.android)
@@ -14,7 +16,27 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Baseline Profile collection needs a real instrumented Android device.
+    // Use a reproducible Gradle Managed Device in CI instead of relying on
+    // an attached/connected device that GitHub-hosted runners do not provide.
+    testOptions {
+        managedDevices {
+            devices {
+                create<ManagedVirtualDevice>("pixel6Api35") {
+                    device = "Pixel 6"
+                    apiLevel = 35
+                    systemImageSource = "aosp"
+                }
+            }
+        }
+    }
+
     targetProjectPath = ":app"
+}
+
+baselineProfile {
+    managedDevices += "pixel6Api35"
+    useConnectedDevices = false
 }
 
 dependencies {
