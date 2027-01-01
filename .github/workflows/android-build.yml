@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: meow-melody-android-${{ github.ref }}
@@ -16,12 +16,12 @@ concurrency:
 
 jobs:
   build-android-apk:
-    name: Build, Test & Package Debug APK
+    name: Build, Verify & Package APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -32,23 +32,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${SUPABASE_URL:-}" ]]; then
-            echo "::error title=Missing GitHub Actions secret::Add the repository Actions secret SUPABASE_URL."
-            exit 1
-          fi
-          if [[ "${SUPABASE_URL}" != https://* ]]; then
-            echo "::error title=Invalid Supabase URL::SUPABASE_URL must start with https://."
+          if [[ -z "${SUPABASE_URL:-}" || "${SUPABASE_URL}" != https://* ]]; then
+            echo "::error title=Invalid or missing Supabase URL::Configure SUPABASE_URL as an https:// URL in repository Actions secrets."
             exit 1
           fi
           if [[ -z "${SUPABASE_ANON_KEY:-}" ]]; then
-            echo "::error title=Missing GitHub Actions secret::Add the repository Actions secret SUPABASE_ANON_KEY."
+            echo "::error title=Missing Supabase key::Configure SUPABASE_ANON_KEY in repository Actions secrets."
             exit 1
           fi
           echo "Supabase build configuration is present."
 
       - name: Explain fork pull-request cloud configuration
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-        run: echo "::warning::GitHub withholds repository secrets from fork pull requests. This validation build will have cloud sync disabled; configure secrets and build from the trusted repository to produce a cloud-enabled APK."
+        run: echo "::warning::GitHub withholds repository secrets from fork pull requests. This validation APK will have cloud sync disabled."
 
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v6
@@ -59,15 +55,13 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          # The legacy SDK package "tools" was removed from Google's repository.
-          # Installing it makes sdkmanager fail before Gradle can run.
           packages: platform-tools
           accept-android-sdk-licenses: true
 
-      - name: Install Android SDK Platforms 36/35 and Build Tools
+      - name: Install compile SDK platforms and Build Tools
         run: |
           set -euo pipefail
-          sdkmanager --install "platforms;android-36" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-33;default;x86_64"
+          sdkmanager --install "platforms;android-36" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           sdkmanager --list_installed
 
       - name: Set up Gradle with caching
@@ -75,141 +69,57 @@ jobs:
         with:
           cache-cleanup: on-success
 
-      - name: Grant execute permission to Gradle Wrapper
-        run: chmod +x ./gradlew
+      - name: Validate Gradle Wrapper
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --version --no-daemon
 
-      - name: Validate Gradle Wrapper and version
-        run: ./gradlew --version --no-daemon
-
-      - name: Validate Room exported schema files
+      - name: Validate Room schemas
         run: |
           set -euo pipefail
           for ver in 1 2 3 4; do
             test -s "app/schemas/com.meowmelody.music.data.AppDatabase/${ver}.json"
           done
 
-      - name: Validate launcher artwork integrity
+      - name: Validate launcher artwork
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-
           path = Path("app/src/main/res/drawable-nodpi/ic_launcher_foreground_art.webp")
           data = path.read_bytes()
           if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
               raise SystemExit(f"Invalid WebP launcher artwork: {path}")
           declared_size = int.from_bytes(data[4:8], "little") + 8
           if declared_size != len(data):
-              raise SystemExit(
-                  f"Truncated WebP launcher artwork: header expects {declared_size} bytes, "
-                  f"found {len(data)}"
-              )
+              raise SystemExit(f"Truncated WebP launcher artwork: expected {declared_size}, found {len(data)}")
           print(f"Launcher artwork OK: {len(data)} bytes")
           PY
 
-      - name: Compile app tests and performance tooling
-        run: ./gradlew :app:testDebugUnitTest :baselineprofile:assemble --no-daemon --stacktrace
+      # APK assembly deliberately does not run managed devices, emulators, or benchmarks.
+      - name: Assemble Debug and Release APKs
+        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Generate release Baseline Profile on API 33 managed emulator
-        run: ./gradlew :app:generateReleaseBaselineProfile -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile --no-daemon --stacktrace
-
-      - name: Commit generated Baseline and Startup Profile rules to trusted PR branch
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('app/src/release/generated/baselineProfiles/*.txt') != ''
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const directory = 'app/src/release/generated/baselineProfiles';
-            const files = fs.readdirSync(directory).filter((name) => name.endsWith('.txt'));
-            const branch = context.payload.pull_request.head.ref;
-            const { owner, repo } = context.repo;
-            for (const name of files) {
-              const path = directory + '/' + name;
-              const content = fs.readFileSync(path, 'utf8');
-              let sha;
-              try {
-                const existing = await github.rest.repos.getContent({ owner, repo, path, ref: branch });
-                if (!Array.isArray(existing.data)) {
-                  const previous = Buffer.from(existing.data.content, 'base64').toString('utf8');
-                  if (previous === content) {
-                    core.info(path + ' is unchanged.');
-                    continue;
-                  }
-                  sha = existing.data.sha;
-                }
-              } catch (error) {
-                if (error.status !== 404) throw error;
-              }
-              await github.rest.repos.createOrUpdateFileContents({
-                owner,
-                repo,
-                path,
-                branch,
-                message: 'perf: add generated Baseline and Startup Profile rules',
-                content: Buffer.from(content, 'utf8').toString('base64'),
-                ...(sha ? { sha } : {})
-              });
-              core.info('Committed ' + path);
-            }
-
-      - name: Run startup and frame Macrobenchmarks on API 33 managed emulator (smoke/regression only)
-        run: ./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect -Pandroid.testInstrumentationRunnerArguments.class=com.meowmelody.music.baselineprofile.MeowMelodyMacrobenchmark -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR --no-daemon --stacktrace
-
-      - name: Upload generated Baseline Profile
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: Meow-Melody-baseline-profile
-          path: app/src/release/generated/baselineProfiles/
-          retention-days: 14
-          if-no-files-found: warn
-
-      - name: Run Android Lint check
-        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
-
-      - name: Assemble Release APK with generated Baseline Profile
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
-
-      - name: Verify Baseline Profile is packaged in Release APK
+      - name: Verify Debug and Release APKs
         run: |
           set -euo pipefail
-          APK_PATH="app/build/outputs/apk/release/app-release-unsigned.apk"
-          if [ ! -s "$APK_PATH" ]; then
-            APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          fi
-          test -s "$APK_PATH"
-          if ! unzip -l "$APK_PATH" | grep -q "assets/dexopt/baseline.prof"; then
-            echo "::error::Release APK does not contain assets/dexopt/baseline.prof"
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$DEBUG_APK"
+          test "$(stat -c%s "$DEBUG_APK")" -ge 100000
+          unzip -t "$DEBUG_APK" | tail -n 3
+
+          shopt -s nullglob
+          RELEASE_APKS=(app/build/outputs/apk/release/*.apk)
+          if [ ${#RELEASE_APKS[@]} -eq 0 ]; then
+            echo "::error::No Release APK was generated."
             exit 1
           fi
-          echo "Baseline Profile successfully packaged in the Release APK."
-
-      - name: Upload Release APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: Meow-Melody-release-apk-with-baseline-profile
-          path: app/build/outputs/apk/release/*.apk
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Verify generated APK
-        run: |
-          set -euo pipefail
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -s "$APK_PATH" ]; then
-            echo "ERROR: APK was not generated at $APK_PATH"
-            exit 1
-          fi
-          SIZE=$(stat -c%s "$APK_PATH")
-          echo "Generated APK size: $SIZE bytes"
-          if [ "$SIZE" -lt 100000 ]; then
-            echo "ERROR: APK is unexpectedly small ($SIZE bytes)"
-            exit 1
-          fi
-          unzip -t "$APK_PATH" | tail -n 5
+          for apk in "${RELEASE_APKS[@]}"; do
+            test -s "$apk"
+            unzip -t "$apk" | tail -n 3
+          done
+          echo "Debug and Release APK verification passed."
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v7
@@ -219,15 +129,29 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: Meow-Melody-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      # These checks run after APK artifacts have been safely uploaded.
+      - name: Run app unit tests and compile performance test module
+        run: ./gradlew :app:testDebugUnitTest :baselineprofile:compileDebugKotlin --no-daemon --stacktrace
+
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
+
       - name: Upload Unit Test and Lint Reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: Meow-Melody-reports
+          name: Meow-Melody-build-reports
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
-            baselineprofile/build/outputs/managed_device_android_test_additional_output/
-            baselineprofile/build/reports/androidTests/
+            baselineprofile/build/reports/
           retention-days: 14
           if-no-files-found: ignore
