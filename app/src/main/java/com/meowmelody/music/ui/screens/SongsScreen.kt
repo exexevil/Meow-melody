@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +31,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.paging.LoadState
+import androidx.paging.PagingData
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
+import androidx.paging.compose.itemKey
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,11 +58,16 @@ import com.meowmelody.music.domain.LibraryLogic
 import com.meowmelody.music.domain.SortField
 import com.meowmelody.music.domain.SortOrder
 import com.meowmelody.music.domain.Track
+import com.meowmelody.music.data.TrackEntity
+import com.meowmelody.music.data.toDomain
 import com.meowmelody.music.ui.components.EmptyStateView
 import com.meowmelody.music.ui.components.SongRow
 import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Re-engineered native Songs library view.
@@ -72,6 +82,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun SongsScreen(
     tracks: List<Track>,
+    pagedTracks: Flow<PagingData<TrackEntity>>,
+    trackMap: Map<Long, Track>,
     currentTrackId: Long?,
     sortOrder: SortOrder,
     isLibraryLoaded: Boolean = true,
@@ -93,9 +105,16 @@ fun SongsScreen(
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     val multiSelectActive = selectedIds.isNotEmpty()
 
-    // Receive pre-filtered visibleTracks from LibraryViewModel; sort once per (tracks, sortOrder)
-    val sorted = remember(tracks, sortOrder) {
-        LibraryLogic.sortTracks(tracks, sortOrder)
+    val pagedItems = pagedTracks.collectAsLazyPagingItems()
+
+    // Run full-list ordering off the UI thread. The ordered list is retained for playback,
+    // alphabet jumps, and stable-ID restoration; visible rows are fetched from Room pages.
+    var sorted by remember { mutableStateOf(emptyList<Track>()) }
+    LaunchedEffect(tracks, sortOrder) {
+        sorted = emptyList()
+        sorted = withContext(Dispatchers.Default) {
+            LibraryLogic.sortTracks(tracks, sortOrder)
+        }
     }
 
     // O(1) index lookup map for alphabetical jump rail
@@ -113,20 +132,20 @@ fun SongsScreen(
     }
 
     // Restore sensible position anchored by stable track ID after sort changes
-    LaunchedEffect(sortOrder) {
+    LaunchedEffect(sortOrder, sorted) {
         val anchor = savedScrollTrackId ?: return@LaunchedEffect
         val targetIdx = sorted.indexOfFirst { it.id == anchor }
-        if (targetIdx >= 0) {
+        if (targetIdx >= 0 && targetIdx < pagedItems.itemCount) {
             listState.scrollToItem(targetIdx)
         }
     }
 
-    // Track visible top item ID for scroll restoration across destination switches
-    LaunchedEffect(listState, sorted) {
+    // Persist the stable track ID at the first visible absolute paging position.
+    LaunchedEffect(listState, pagedItems) {
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { firstIdx ->
-                sorted.getOrNull(firstIdx)?.id?.let(onSaveScrollTrackId)
+                pagedItems.peek(firstIdx)?.id?.let(onSaveScrollTrackId)
             }
     }
 
@@ -191,7 +210,7 @@ fun SongsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Songs", style = MaterialTheme.typography.displaySmall)
                         Text(
-                            Formatters.formatTrackCount(sorted.size),
+                            Formatters.formatTrackCount(tracks.size),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -201,7 +220,15 @@ fun SongsScreen(
                         color = accent.copy(alpha = 0.16f),
                         modifier = Modifier
                             .clip(CircleShape)
-                            .clickable { if (sorted.isNotEmpty()) onPlayTracks(sorted, 0, true) }
+                            .clickable {
+                                if (sorted.isNotEmpty()) onPlayTracks(sorted, 0, true)
+                                else if (tracks.isNotEmpty()) scope.launch {
+                                    val ordered = withContext(Dispatchers.Default) {
+                                        LibraryLogic.sortTracks(tracks, sortOrder)
+                                    }
+                                    if (ordered.isNotEmpty()) onPlayTracks(ordered, 0, true)
+                                }
+                            }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -240,7 +267,7 @@ fun SongsScreen(
                 }
             }
 
-            if (sorted.isEmpty() && !isLibraryLoaded) {
+            if (pagedItems.itemCount == 0 && !isLibraryLoaded) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -251,7 +278,18 @@ fun SongsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else if (sorted.isEmpty()) {
+            } else if (pagedItems.itemCount == 0 && pagedItems.loadState.refresh is LoadState.Loading) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Loading songs…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (pagedItems.itemCount == 0) {
                 EmptyStateView(
                     title = "No songs in library",
                     subtitle = "Grant audio permission or run a library scan from Home to load your local music."
@@ -267,29 +305,57 @@ fun SongsScreen(
                         bottom = 140.dp
                     ),
                 ) {
-                    itemsIndexed(
-                        items = sorted,
-                        key = { _, track -> track.id },
-                        contentType = { _, _ -> "song_row" }
-                    ) { idx, track ->
-                        SongRow(
-                            track = track,
-                            isCurrent = track.id == currentTrackId,
-                            isSelected = track.id in selectedIds,
-                            onClick = {
-                                if (multiSelectActive) {
-                                    selectedIds = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id
-                                } else {
-                                    onPlayTracks(sorted, idx, false)
-                                }
-                            },
-                            onToggleFavorite = { onToggleFavorite(track) },
-                            onPlayNext = { onPlayNext(track) },
-                            onAddToQueue = { onAddToQueue(listOf(track)) },
-                            onAddToPlaylist = { onAddToPlaylist(track) },
-                            onEditMetadata = { onEditMetadata(track) },
-                            onToggleHide = { onToggleHide(track) }
-                        )
+                    items(
+                        count = pagedItems.itemCount,
+                        key = pagedItems.itemKey { it.id },
+                        contentType = pagedItems.itemContentType { "song_row" }
+                    ) { idx ->
+                        val entity = pagedItems[idx]
+                        val track = entity?.let { trackMap[it.id] ?: it.toDomain(null) }
+                        if (track == null) {
+                            Spacer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(68.dp)
+                            )
+                        } else {
+                            SongRow(
+                                track = track,
+                                isCurrent = track.id == currentTrackId,
+                                isSelected = track.id in selectedIds,
+                                onClick = {
+                                    if (multiSelectActive) {
+                                        selectedIds = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id
+                                    } else if (sorted.size == tracks.size) {
+                                        onPlayTracks(sorted, idx, false)
+                                    } else {
+                                        scope.launch {
+                                            val ordered = withContext(Dispatchers.Default) {
+                                                LibraryLogic.sortTracks(tracks, sortOrder)
+                                            }
+                                            if (idx in ordered.indices) onPlayTracks(ordered, idx, false)
+                                        }
+                                    }
+                                },
+                                onToggleFavorite = { onToggleFavorite(track) },
+                                onPlayNext = { onPlayNext(track) },
+                                onAddToQueue = { onAddToQueue(listOf(track)) },
+                                onAddToPlaylist = { onAddToPlaylist(track) },
+                                onEditMetadata = { onEditMetadata(track) },
+                                onToggleHide = { onToggleHide(track) }
+                            )
+                        }
+                    }
+
+                    if (pagedItems.loadState.append is LoadState.Error) {
+                        item(key = "songs_append_error") {
+                            Text(
+                                text = "Couldn't load more songs. Reopen Songs to retry.",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
                     }
                 }
             }
