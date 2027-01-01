@@ -31,9 +31,45 @@
 
 ---
 
+## Supabase Cloud Sync Build Configuration
+
+The Android app reads its Supabase project URL and **public client key** from Gradle properties or environment variables in `app/build.gradle.kts`. GitHub Actions must provide these values when Gradle configures the Android app; Vercel environment variables are separate and are **not** automatically forwarded to GitHub Actions.
+
+### Required GitHub Actions repository secrets
+
+Open **GitHub → Meow-melody → Settings → Secrets and variables → Actions → New repository secret**, then add:
+
+| Secret name | Value |
+|---|---|
+| `SUPABASE_URL` | The Supabase project URL, for example `https://YOUR_PROJECT_REF.supabase.co` |
+| `SUPABASE_ANON_KEY` | The project's anon key or publishable client key |
+
+Use the public client key protected by the database's Row Level Security (RLS) policies. **Never put a Supabase `service_role` key or secret key in the Android app, Gradle properties committed to Git, or an APK.** Do not put the real credential values in this README.
+
+Both Android workflows pass these repository secrets to Gradle as job-level environment variables:
+
+- `.github/workflows/android-build.yml` — debug APK, unit tests and lint.
+- `.github/workflows/android-release.yml` — release APK.
+
+The workflows now validate that both values are present before building. A missing value or invalid non-HTTPS project URL stops a trusted build early with an actionable error instead of silently producing an APK with cloud sync disabled. GitHub withholds repository secrets from pull requests opened from forks; those PRs still run a cloud-disabled validation build and show a warning. Build from the trusted repository after adding the secrets to produce a cloud-enabled APK.
+
+### Local build
+
+Set the same values in the shell before running Gradle:
+
+```bash
+export SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"
+export SUPABASE_ANON_KEY="YOUR_SUPABASE_PUBLIC_CLIENT_KEY"
+./gradlew :app:assembleDebug
+```
+
+The Supabase database migration and Google OAuth provider configuration must also be completed in the Supabase project for sign-in and cloud backup to work end to end.
+
+---
+
 ## Automated APK Build (GitHub Actions)
 
-- `.github/workflows/android-build.yml` — installs Android SDK 36/35, verifies Room schemas, runs `testDebugUnitTest`, `lintDebug`, `assembleDebug`, validates APK with `unzip -t`, and uploads **`MeowMelody-debug-apk`**.
+- `.github/workflows/android-build.yml` — installs Android SDK 36/35, verifies Room schemas, runs `testDebugUnitTest`, `lintDebug`, `assembleDebug`, validates APK with `unzip -t`, and uploads **`Meow-Melody-debug-apk`**.
 - `.github/workflows/android-release.yml` — builds signed (using `$RUNNER_TEMP` keystore cleanup) or unsigned release APKs.
 
 ```bash
