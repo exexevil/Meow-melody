@@ -790,19 +790,22 @@ class PlaybackService : MediaLibraryService() {
         val container = (application as MeowMelodyApp).container
         val saved = queueRepository.getQueueById(queueId) ?: return null
         if (saved.trackIds.isEmpty()) return null
-        val allTracks = container.database.trackDao().getAllTracks().associateBy { it.id }
+        val trackDao = container.database.trackDao()
+        val allTracks = trackDao.getAllTracks().associateBy { it.id }
+        val userMeta = trackDao.getAllUserMeta().associateBy { it.trackId }
         val indexedItems = saved.trackIds.mapIndexedNotNull { index, id ->
             val entity = allTracks[id] ?: return@mapIndexedNotNull null
+            val track = entity.toDomain(userMeta[entity.id])
             index to MediaItem.Builder()
-                .setMediaId(entity.id.toString())
-                .setUri(Uri.parse(entity.contentUri))
+                .setMediaId(track.id.toString())
+                .setUri(Uri.parse(track.contentUri))
                 .setMediaMetadata(
                     MediaMetadata.Builder()
-                        .setTitle(entity.title)
-                        .setArtist(entity.artist)
-                        .setAlbumTitle(entity.album)
-                        .setAlbumArtist(entity.albumArtist.ifBlank { entity.artist })
-                        .setArtworkUri(entity.artworkUri?.let { Uri.parse(it) })
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
+                        .setAlbumArtist(track.albumArtist.ifBlank { track.artist })
+                        .setArtworkUri(track.artworkUri?.let { Uri.parse(it) })
                         .setIsPlayable(true)
                         .build()
                 )
