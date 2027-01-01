@@ -115,8 +115,6 @@ fun KawaiiNowPlayingContent(
     track: Track,
     metadataState: PlaybackMetadataState,
     progressFlow: StateFlow<PlaybackProgressState>,
-    playbackVolumeFlow: StateFlow<Float>,
-    onPlaybackVolumeChange: (Float) -> Unit,
     lyrics: TrackLyrics?,
     playerCfg: PlayerSettings,
     bgCfg: GlobalBackgroundSettings = GlobalBackgroundSettings(),
@@ -258,8 +256,6 @@ fun KawaiiNowPlayingContent(
                     )
                 }
                 PlayerVolumeControl(
-                    volumeFlow = playbackVolumeFlow,
-                    onVolumeChange = onPlaybackVolumeChange,
                     accent = palette.pastelPink,
                     buttonSurface = palette.cardSurface,
                     buttonTint = palette.inkPrimary,

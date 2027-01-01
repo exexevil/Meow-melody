@@ -109,8 +109,6 @@ import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 fun NowPlayingScreen(
     metadataState: PlaybackMetadataState,
     progressFlow: StateFlow<PlaybackProgressState>,
-    playbackVolumeFlow: StateFlow<Float>,
-    onPlaybackVolumeChange: (Float) -> Unit,
     lyrics: TrackLyrics?,
     visualizerEngine: AudioVisualizerEngine,
     performanceProfile: PerformanceProfile,
@@ -213,8 +211,6 @@ fun NowPlayingScreen(
                 track = track,
                 metadataState = metadataState,
                 progressFlow = progressFlow,
-                playbackVolumeFlow = playbackVolumeFlow,
-                onPlaybackVolumeChange = onPlaybackVolumeChange,
                 lyrics = lyrics,
                 playerCfg = playerCfg,
                 bgCfg = bgCfg,
@@ -358,8 +354,6 @@ fun NowPlayingScreen(
                     )
                 }
                 PlayerVolumeControl(
-                    volumeFlow = playbackVolumeFlow,
-                    onVolumeChange = onPlaybackVolumeChange,
                     accent = accent,
                     buttonSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
                     buttonTint = MaterialTheme.colorScheme.onBackground,

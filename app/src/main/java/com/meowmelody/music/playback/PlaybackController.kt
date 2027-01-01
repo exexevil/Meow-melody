@@ -19,7 +19,6 @@ import com.meowmelody.music.domain.NamedQueue
 import com.meowmelody.music.domain.PlaybackHelpers
 import com.meowmelody.music.domain.PlaybackMetadataState
 import com.meowmelody.music.domain.PlaybackProgressState
-import com.meowmelody.music.domain.PlaybackVolumeMath
 import com.meowmelody.music.domain.RepeatMode
 import com.meowmelody.music.domain.SleepTimerMode
 import com.meowmelody.music.domain.Track
@@ -72,7 +71,6 @@ class PlaybackController(
 
     private val _progressState = MutableStateFlow(PlaybackProgressState())
     val progressState: StateFlow<PlaybackProgressState> = _progressState.asStateFlow()
-    val playbackVolume: StateFlow<Float> = PlaybackServiceBridge.playbackVolume
 
     init {
         scope.launch {
@@ -206,21 +204,6 @@ class PlaybackController(
         PlaybackServiceBridge.clearError()
         if (_metadataState.value.errorMessage != null) {
             _metadataState.value = _metadataState.value.copy(errorMessage = null)
-        }
-    }
-
-    fun setPlaybackVolume(volume: Float) {
-        val safeVolume = PlaybackVolumeMath.clamp(volume)
-        if (playbackVolume.value == safeVolume) return
-        PlaybackServiceBridge.updatePlaybackVolume(safeVolume)
-        ensureConnectedAndRun("playbackVolume") { player ->
-            val args = Bundle().apply {
-                putFloat(PlaybackService.EXTRA_PLAYBACK_VOLUME, safeVolume)
-            }
-            player.sendCustomCommand(
-                SessionCommand(PlaybackService.CMD_SET_PLAYBACK_VOLUME, Bundle.EMPTY),
-                args
-            )
         }
     }
 

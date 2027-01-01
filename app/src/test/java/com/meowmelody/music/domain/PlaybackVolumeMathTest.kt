@@ -31,6 +31,23 @@ class PlaybackVolumeMathTest {
     }
 
     @Test
+    fun mapsNormalizedVolumeToValidSystemStreamIndexes() {
+        assertEquals(0, PlaybackVolumeMath.toStreamIndex(0f, 15))
+        assertEquals(8, PlaybackVolumeMath.toStreamIndex(0.5f, 15))
+        assertEquals(15, PlaybackVolumeMath.toStreamIndex(1f, 15))
+        assertEquals(0, PlaybackVolumeMath.toStreamIndex(-1f, 15))
+        assertEquals(15, PlaybackVolumeMath.toStreamIndex(2f, 15))
+    }
+
+    @Test
+    fun mapsSystemStreamIndexesBackToNormalizedVolume() {
+        assertEquals(0f, PlaybackVolumeMath.fromStreamIndex(0, 15), 0f)
+        assertEquals(8f / 15f, PlaybackVolumeMath.fromStreamIndex(8, 15), 0.0001f)
+        assertEquals(1f, PlaybackVolumeMath.fromStreamIndex(20, 15), 0f)
+        assertEquals(0f, PlaybackVolumeMath.fromStreamIndex(2, 0), 0f)
+    }
+
+    @Test
     fun invalidPointerGeometryFallsBackToFullVolume() {
         assertEquals(1f, PlaybackVolumeMath.fromVerticalPosition(50f, 0f), 0f)
         assertEquals(1f, PlaybackVolumeMath.fromVerticalPosition(Float.NaN, 100f), 0f)
