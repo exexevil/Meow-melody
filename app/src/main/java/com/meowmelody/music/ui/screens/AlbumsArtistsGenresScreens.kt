@@ -68,7 +68,9 @@ fun AlbumsScreen(
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onEditMetadata: (Track) -> Unit
+    onEditMetadata: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
+    onToggleHide: (Track) -> Unit = {}
 ) {
     var selectedAlbum by remember { mutableStateOf<Album?>(null) }
     val layout = LocalMeowCustomization.current.layoutSettings
@@ -86,7 +88,9 @@ fun AlbumsScreen(
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
             onAddToPlaylist = onAddToPlaylist,
-            onEditMetadata = onEditMetadata
+            onEditMetadata = onEditMetadata,
+            onPlayNext = onPlayNext,
+            onToggleHide = onToggleHide
         )
         return
     }
@@ -178,7 +182,9 @@ fun ArtistsScreen(
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onEditMetadata: (Track) -> Unit
+    onEditMetadata: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
+    onToggleHide: (Track) -> Unit = {}
 ) {
     var selectedArtist by remember { mutableStateOf<Artist?>(null) }
     val active = selectedArtist
@@ -194,7 +200,9 @@ fun ArtistsScreen(
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
             onAddToPlaylist = onAddToPlaylist,
-            onEditMetadata = onEditMetadata
+            onEditMetadata = onEditMetadata,
+            onPlayNext = onPlayNext,
+            onToggleHide = onToggleHide
         )
         return
     }
@@ -257,7 +265,9 @@ fun GenresScreen(
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onEditMetadata: (Track) -> Unit
+    onEditMetadata: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
+    onToggleHide: (Track) -> Unit = {}
 ) {
     var selectedGenre by remember { mutableStateOf<GenreGroup?>(null) }
     val accent = LocalMeowAccent.current
@@ -275,7 +285,9 @@ fun GenresScreen(
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
             onAddToPlaylist = onAddToPlaylist,
-            onEditMetadata = onEditMetadata
+            onEditMetadata = onEditMetadata,
+            onPlayNext = onPlayNext,
+            onToggleHide = onToggleHide
         )
         return
     }
@@ -337,7 +349,9 @@ fun CollectionDetailView(
     onToggleFavorite: (Track) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
-    onEditMetadata: (Track) -> Unit
+    onEditMetadata: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
+    onToggleHide: (Track) -> Unit = {}
 ) {
     Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         Row(
@@ -398,11 +412,11 @@ fun CollectionDetailView(
                     isCurrent = track.id == currentTrackId,
                     onClick = { onPlayTracks(tracks, idx, false) },
                     onToggleFavorite = { onToggleFavorite(track) },
-                    onPlayNext = { onAddToQueue(listOf(track)) },
+                    onPlayNext = { onPlayNext(track) },
                     onAddToQueue = { onAddToQueue(listOf(track)) },
                     onAddToPlaylist = { onAddToPlaylist(track) },
                     onEditMetadata = { onEditMetadata(track) },
-                    onToggleHide = {}
+                    onToggleHide = { onToggleHide(track) }
                 )
             }
         }
