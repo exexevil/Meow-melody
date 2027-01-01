@@ -1,4 +1,4 @@
-name: Meow Melody Android APK Build
+name: Meow Melody Android CI
 
 on:
   push:
@@ -11,84 +11,95 @@ permissions:
   contents: read
 
 concurrency:
-  group: meow-melody-android-${{ github.ref }}
-  cancel-in-progress: true
+  group: meow-melody-android-ci-${{ github.ref }}
+  # Keep manual/push builds intact; superseded PR runs may be canceled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-android-apk:
-    name: Build, Test & Package Debug APK
-    env:
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+  build-debug:
+    name: Build, Verify & Publish Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Validate Supabase build configuration
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "${SUPABASE_URL:-}" ]]; then
-            echo "::error title=Missing GitHub Actions secret::Add the repository Actions secret SUPABASE_URL."
-            exit 1
-          fi
-          if [[ "${SUPABASE_URL}" != https://* ]]; then
-            echo "::error title=Invalid Supabase URL::SUPABASE_URL must start with https://."
-            exit 1
-          fi
-          if [[ -z "${SUPABASE_ANON_KEY:-}" ]]; then
-            echo "::error title=Missing GitHub Actions secret::Add the repository Actions secret SUPABASE_ANON_KEY."
-            exit 1
-          fi
-          echo "Supabase build configuration is present."
-
-      - name: Explain fork pull-request cloud configuration
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-        run: echo "::warning::GitHub withholds repository secrets from fork pull requests. This validation build will have cloud sync disabled; configure secrets and build from the trusted repository to produce a cloud-enabled APK."
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up JDK 17 (Temurin)
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
-          # The legacy SDK package "tools" was removed from Google's repository.
-          # Installing it makes sdkmanager fail before Gradle can run.
           packages: platform-tools
           accept-android-sdk-licenses: true
 
-      - name: Install Android SDK Platforms 36/35 and Build Tools
+      - name: Install the project's compile SDK
+        shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --install "platforms;android-36" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          # app/build.gradle.kts currently declares compileSdk = 36.
+          sdkmanager --install "platforms;android-36" "platform-tools"
           sdkmanager --list_installed
 
-      - name: Set up Gradle with caching
-        uses: gradle/actions/setup-gradle@v6
+      - name: Set up Gradle and validate Wrapper
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-cleanup: on-success
 
-      - name: Grant execute permission to Gradle Wrapper
-        run: chmod +x ./gradlew
-
-      - name: Validate Gradle Wrapper and version
-        run: ./gradlew --version --no-daemon
-
-      - name: Validate Room exported schema files
+      - name: Validate Gradle Wrapper configuration
+        shell: bash
         run: |
           set -euo pipefail
-          for ver in 1 2 3 4; do
-            test -s "app/schemas/com.meowmelody.music.data.AppDatabase/${ver}.json"
-          done
+          chmod +x ./gradlew
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("gradle/wrapper/gradle-wrapper.properties")
+          text = path.read_text(encoding="utf-8")
+          url = re.search(r"^distributionUrl=(.+)$", text, re.M)
+          checksum = re.search(r"^distributionSha256Sum=([0-9a-fA-F]{64})$", text, re.M)
+          if not url or not url.group(1).startswith("https\\://services.gradle.org/distributions/"):
+              raise SystemExit("Gradle Wrapper must use the official HTTPS Gradle distribution URL.")
+          if not checksum:
+              raise SystemExit("Gradle Wrapper distributionSha256Sum is missing or invalid.")
+          print("Gradle Wrapper distribution URL and SHA-256 checksum are configured.")
+          PY
+          ./gradlew --version --no-daemon
+
+      - name: Validate Room schema history
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+
+          directory = Path("app/schemas/com.meowmelody.music.data.AppDatabase")
+          files = sorted(directory.glob("*.json"), key=lambda p: int(p.stem) if p.stem.isdigit() else -1)
+          if not files:
+              raise SystemExit(f"No Room schema JSON files found in {directory}")
+          versions = []
+          for path in files:
+              if not path.stem.isdigit():
+                  raise SystemExit(f"Unexpected schema filename: {path.name}")
+              payload = json.loads(path.read_text(encoding="utf-8"))
+              version = payload.get("database", {}).get("version")
+              if version != int(path.stem):
+                  raise SystemExit(f"{path}: filename/version mismatch ({path.stem} vs {version})")
+              versions.append(version)
+          expected = list(range(1, max(versions) + 1))
+          if versions != expected:
+              raise SystemExit(f"Room schema history has gaps or duplicates: {versions}")
+          print(f"Validated Room schema versions: {versions}")
+          PY
 
       - name: Validate launcher artwork integrity
+        shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -100,53 +111,114 @@ jobs:
               raise SystemExit(f"Invalid WebP launcher artwork: {path}")
           declared_size = int.from_bytes(data[4:8], "little") + 8
           if declared_size != len(data):
-              raise SystemExit(
-                  f"Truncated WebP launcher artwork: header expects {declared_size} bytes, "
-                  f"found {len(data)}"
-              )
+              raise SystemExit(f"Truncated WebP artwork: expected {declared_size} bytes, found {len(data)}")
           print(f"Launcher artwork OK: {len(data)} bytes")
           PY
 
-      - name: Compile Kotlin and run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
-
-      - name: Run Android Lint check
-        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
-
-      - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Verify generated APK
+      - name: Validate Supabase build configuration
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -s "$APK_PATH" ]; then
-            echo "ERROR: APK was not generated at $APK_PATH"
+          if [[ -z "${SUPABASE_URL:-}" || "${SUPABASE_URL}" != https://* ]]; then
+            echo "::error title=Invalid or missing Supabase URL::Configure SUPABASE_URL as an https:// URL in repository Actions secrets."
             exit 1
           fi
-          SIZE=$(stat -c%s "$APK_PATH")
-          echo "Generated APK size: $SIZE bytes"
-          if [ "$SIZE" -lt 100000 ]; then
-            echo "ERROR: APK is unexpectedly small ($SIZE bytes)"
+          if [[ -z "${SUPABASE_ANON_KEY:-}" ]]; then
+            echo "::error title=Missing Supabase key::Configure SUPABASE_ANON_KEY in repository Actions secrets."
             exit 1
           fi
-          unzip -t "$APK_PATH" | tail -n 5
+          echo "Supabase build configuration is present."
+
+      - name: Explain secret-free pull-request build
+        if: github.event_name == 'pull_request'
+        run: echo "::notice::Pull-request builds intentionally receive no repository secrets. Supabase fields will be empty in this validation APK; trusted push/manual builds inject the configured values."
+
+      - name: Assemble Debug APK (trusted event)
+        if: github.event_name != 'pull_request'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --build-cache
+
+      - name: Assemble Debug APK (pull request, no secrets)
+        if: github.event_name == 'pull_request'
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --build-cache
+
+      - name: Verify Debug APK structure, package and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          size=$(stat -c%s "$APK")
+          if [ "$size" -lt 100000 ]; then
+            echo "::error::APK is unexpectedly small ($size bytes)."
+            exit 1
+          fi
+          unzip -t "$APK" | tail -n 3
+          BUILD_TOOLS=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -x "$BUILD_TOOLS/apksigner"
+          test -x "$BUILD_TOOLS/aapt"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='com.meowmelody.music'"
+          echo "Verified Debug APK: $size bytes"
 
       - name: Upload Debug APK
-        uses: actions/upload-artifact@v7
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Meow-Melody-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
           if-no-files-found: error
 
-      - name: Upload Unit Test and Lint Reports
-        if: always()
-        uses: actions/upload-artifact@v7
+  quality-checks:
+    name: Unit Tests, Lint & Reports
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
-          name: Meow-Melody-reports
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+
+      - name: Install the project's compile SDK
+        run: sdkmanager --install "platforms;android-36" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-cleanup: on-success
+
+      - name: Run unit tests and Android Lint
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --continue --no-daemon --stacktrace
+
+      - name: Upload Unit Test, Lint and Gradle Reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Meow-Melody-quality-reports
           path: |
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/reports/lint-results-debug.html
+            app/build/reports/
+            app/build/test-results/
+            **/build/reports/
           retention-days: 14
           if-no-files-found: ignore
+
+      # This repository currently has no :baselineprofile module, so no
+      # Baseline Profile benchmark compilation task is invoked here.
