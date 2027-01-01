@@ -419,7 +419,7 @@ private fun MeowMelodyRootApp(
     var showMoreSheet by remember { mutableStateOf(false) }
     var showNavEditor by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
-    var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
+    var trackForPlaylist by remember { mutableStateOf<List<Track>?>(null) }
     var trackForMetadata by remember { mutableStateOf<Track?>(null) }
     var pendingExportPlaylist by remember { mutableStateOf<Pair<Playlist, List<Track>>?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -654,8 +654,10 @@ private fun MeowMelodyRootApp(
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
-                onAddToPlaylist = { trackForPlaylist = it },
-                onEditMetadata = { trackForMetadata = it }
+                onAddToPlaylist = { trackForPlaylist = listOf(it) },
+                onEditMetadata = { trackForMetadata = it },
+                onPlayNext = { container.playbackController.addNext(it) },
+                onToggleHide = toggleHide,
             )
             NavDestinationId.ARTISTS -> ArtistsScreen(
                 artists = library.artists,
@@ -664,8 +666,10 @@ private fun MeowMelodyRootApp(
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
-                onAddToPlaylist = { trackForPlaylist = it },
-                onEditMetadata = { trackForMetadata = it }
+                onAddToPlaylist = { trackForPlaylist = listOf(it) },
+                onEditMetadata = { trackForMetadata = it },
+                onPlayNext = { container.playbackController.addNext(it) },
+                onToggleHide = toggleHide,
             )
             NavDestinationId.GENRES -> GenresScreen(
                 genres = library.genres,
@@ -674,8 +678,10 @@ private fun MeowMelodyRootApp(
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
-                onAddToPlaylist = { trackForPlaylist = it },
-                onEditMetadata = { trackForMetadata = it }
+                onAddToPlaylist = { trackForPlaylist = listOf(it) },
+                onEditMetadata = { trackForMetadata = it },
+                onPlayNext = { container.playbackController.addNext(it) },
+                onToggleHide = toggleHide,
             )
             NavDestinationId.FOLDERS -> FoldersScreen(
                 folders = library.folders,
@@ -684,8 +690,10 @@ private fun MeowMelodyRootApp(
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
-                onAddToPlaylist = { trackForPlaylist = it },
+                onAddToPlaylist = { trackForPlaylist = listOf(it) },
                 onEditMetadata = { trackForMetadata = it },
+                onPlayNext = { container.playbackController.addNext(it) },
+                onToggleHide = toggleHide,
                 onExcludeFolder = { path ->
                     scope.launch(Dispatchers.IO) {
                         container.database.extrasDao().excludeFolder(ExcludedFolderEntity(path))
@@ -718,8 +726,10 @@ private fun MeowMelodyRootApp(
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
-                onAddToPlaylist = { trackForPlaylist = it },
-                onEditMetadata = { trackForMetadata = it }
+                onAddToPlaylist = { trackForPlaylist = listOf(it) },
+                onEditMetadata = { trackForMetadata = it },
+                onPlayNext = { container.playbackController.addNext(it) },
+                onToggleHide = toggleHide,
             )
             NavDestinationId.FAVORITES -> FavoritesScreen(
                 tracks = library.favorites,
@@ -727,8 +737,10 @@ private fun MeowMelodyRootApp(
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
-                onAddToPlaylist = { trackForPlaylist = it },
-                onEditMetadata = { trackForMetadata = it }
+                onAddToPlaylist = { trackForPlaylist = listOf(it) },
+                onEditMetadata = { trackForMetadata = it },
+                onPlayNext = { container.playbackController.addNext(it) },
+                onToggleHide = toggleHide,
             )
             NavDestinationId.SEARCH -> SearchScreen(
                 tracks = library.visibleTracks,
@@ -750,7 +762,7 @@ private fun MeowMelodyRootApp(
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onToggleFavorite = toggleFavorite,
                 onAddToQueue = { container.playbackController.addToQueue(it) },
-                onAddToPlaylist = { trackForPlaylist = it },
+                onAddToPlaylist = { trackForPlaylist = listOf(it) },
                 onEditMetadata = { trackForMetadata = it },
                 searchIndex = library.searchIndex
             )
@@ -1257,16 +1269,21 @@ private fun MeowMelodyRootApp(
                 }
             }
 
-            trackForPlaylist?.let { target ->
+            trackForPlaylist?.let { targets ->
                 AddToPlaylistDialog(
-                    trackTitle = target.title,
+                    trackTitle = targets.singleOrNull()?.title ?: "${targets.size} selected songs",
                     playlists = playlists,
                     onSelectPlaylist = { playlistId ->
                         scope.launch(Dispatchers.IO) {
                             val dao = container.database.playlistDao()
                             val existing = dao.getEntries(playlistId).map { it.trackId }
-                            dao.replacePlaylistTracks(playlistId, existing + target.id, System.currentTimeMillis())
-                            statusMessage = "Added \"${target.title}\" to playlist"
+                            val selectedIds = targets.map { it.id }
+                            dao.replacePlaylistTracks(playlistId, existing + selectedIds, System.currentTimeMillis())
+                            statusMessage = if (targets.size == 1) {
+                                "Added \"${targets.first().title}\" to playlist"
+                            } else {
+                                "Added ${targets.size} songs to playlist"
+                            }
                         }
                         trackForPlaylist = null
                     },
@@ -1276,7 +1293,7 @@ private fun MeowMelodyRootApp(
                             val newId = container.database.playlistDao().insertPlaylist(
                                 PlaylistEntity(name = name, createdAtMs = now, updatedAtMs = now)
                             )
-                            container.database.playlistDao().replacePlaylistTracks(newId, listOf(target.id), now)
+                            container.database.playlistDao().replacePlaylistTracks(newId, targets.map { it.id }, now)
                         }
                     },
                     onDismiss = { trackForPlaylist = null }
