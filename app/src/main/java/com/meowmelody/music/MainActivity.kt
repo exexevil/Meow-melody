@@ -88,6 +88,7 @@ import com.meowmelody.music.domain.StartupLogic
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.TrackLyrics
 import com.meowmelody.music.library.MetadataEditRequest
+import com.meowmelody.music.library.RemoteMetadataSuggestion
 import com.meowmelody.music.navigation.NavigationEditorScreen
 import com.meowmelody.music.navigation.PillNavigationBar
 import com.meowmelody.music.navigation.PillNavigationRail
@@ -379,6 +380,9 @@ private fun MeowMelodyRootApp(
     var showEqualizer by remember { mutableStateOf(false) }
     var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
     var trackForMetadata by remember { mutableStateOf<Track?>(null) }
+    var metadataSuggestions by remember { mutableStateOf<List<RemoteMetadataSuggestion>>(emptyList()) }
+    var metadataSearchLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(trackForMetadata?.id) { metadataSuggestions = emptyList(); metadataSearchLoading = false }
     var pendingExportPlaylist by remember { mutableStateOf<Pair<Playlist, List<Track>>?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
@@ -1241,7 +1245,25 @@ private fun MeowMelodyRootApp(
                             statusMessage = res.message
                         }
                     },
-                    onDismiss = { trackForMetadata = null }
+                    onDismiss = { trackForMetadata = null; metadataSuggestions = emptyList() },
+                    onlineSuggestions = metadataSuggestions,
+                    isSearchingOnline = metadataSearchLoading,
+                    onSearchOnline = {
+                        scope.launch {
+                            metadataSearchLoading = true
+                            metadataSuggestions = runCatching { container.remoteMetadataRepository.search(target) }.getOrDefault(emptyList())
+                            metadataSearchLoading = false
+                            if (metadataSuggestions.isEmpty()) statusMessage = "No matching online metadata was found."
+                        }
+                    },
+                    onApplyOnlineSuggestion = { suggestion ->
+                        scope.launch {
+                            container.remoteMetadataRepository.apply(target, suggestion)
+                            statusMessage = "Online metadata applied. Local artwork remains preferred."
+                            trackForMetadata = null
+                            metadataSuggestions = emptyList()
+                        }
+                    }
                 )
             }
 
