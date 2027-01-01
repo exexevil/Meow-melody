@@ -1,0 +1,81 @@
+name: Android Performance Profiles and Benchmarks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meow-melody-performance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline-profile:
+    name: Generate Baseline Profile and run Macrobenchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+
+      - name: Enable KVM hardware acceleration
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::KVM is unavailable; managed x86_64 emulator tasks cannot run on this runner."
+            exit 1
+          fi
+          ls -l /dev/kvm
+
+      - name: Install API 33 emulator image and compile SDK
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platforms;android-36" "platforms;android-33" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-33;default;x86_64"
+
+      - name: Set up Gradle with caching
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Generate Release Baseline Profile
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:generateReleaseBaselineProfile \
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \
+            -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile \
+            --no-daemon --stacktrace
+
+      - name: Run startup and frame Macrobenchmarks
+        run: |
+          ./gradlew :baselineprofile:pixel6Api33BenchmarkReleaseAndroidTest \
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.meowmelody.music.baselineprofile.MeowMelodyMacrobenchmark \
+            -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR \
+            --no-daemon --stacktrace
+
+      - name: Upload generated Baseline Profile and reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Meow-Melody-performance-profile-and-reports
+          path: |
+            app/src/release/generated/baselineProfiles/
+            baselineprofile/build/reports/
+            baselineprofile/build/outputs/managed_device_android_test_additional_output/
+          retention-days: 30
+          if-no-files-found: warn
