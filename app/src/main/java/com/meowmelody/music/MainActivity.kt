@@ -171,12 +171,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Schedule idle analysis only after the first UI frame, keeping cold-start work minimal.
-        lifecycleScope.launch {
-            withFrameNanos { }
-            BassAnalysisScheduler.ensureScheduled(this@MainActivity)
-        }
-
         // Only connect PlaybackService eagerly when launched from an external audio VIEW intent.
         // Normal cold launches defer service binding past Frame 1 so UI opens immediately.
         if (!StartupLogic.shouldDeferPlaybackConnect(pendingExternalAudioUri != null)) {
@@ -231,6 +225,22 @@ private fun MeowMelodyRootApp(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
+
+    // Frame-clock APIs are only valid in a Compose coroutine. Activity.lifecycleScope
+    // has no Recomposer frame clock and calling withFrameNanos there crashes cold startup.
+    // Run optional WorkManager scheduling after the first composed frame and keep failures non-fatal.
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        try {
+            withContext(Dispatchers.IO) {
+                BassAnalysisScheduler.ensureScheduled(context.applicationContext)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("MeowMelodyMain", "Idle bass analysis scheduling skipped", error)
+        }
+    }
 
     val audioPermission = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
