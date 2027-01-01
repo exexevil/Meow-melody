@@ -46,13 +46,25 @@ object StartupLogic {
     }
 
     /**
-     * The app-wide particle layer has no useful idle frame. Keep it out of cold-start composition
-     * and mount it only while audio is playing outside the full-screen player.
+     * Audio-reactive particles belong only to the active Home screen.
+     *
+     * The full-screen player, Equalizer, Navigation Editor, and More sheet must not
+     * compose this layer. Keeping the gate here makes the screen policy deterministic
+     * and unit-testable, while also avoiding visualizer work on unrelated destinations.
      */
     fun shouldMountAudioReactiveParticles(
         isPlaying: Boolean,
-        isFullscreenPlayerVisible: Boolean
+        activeDestination: NavDestinationId,
+        isNowPlayingVisible: Boolean,
+        isEqualizerVisible: Boolean,
+        isNavigationEditorVisible: Boolean,
+        isMoreSheetVisible: Boolean
     ): Boolean {
-        return isPlaying && !isFullscreenPlayerVisible
+        return isPlaying &&
+            activeDestination == NavDestinationId.HOME &&
+            !isNowPlayingVisible &&
+            !isEqualizerVisible &&
+            !isNavigationEditorVisible &&
+            !isMoreSheetVisible
     }
 }
