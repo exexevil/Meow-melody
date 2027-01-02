@@ -39,6 +39,17 @@ class BackupNameLogicTest {
     }
 
     @Test
+    fun version2BackupJsonDecodesAndKeepsLegacyLyrics() {
+        val legacy = backupJson.decodeFromString<com.meowmelody.music.domain.MeowMelodyBackup>(
+            """{"version":2,"lyricsOverrides":{"7":"[00:02.00]Legacy line"}}"""
+        )
+
+        val restored = BackupLyricsLogic.entriesForRestore(legacy.lyricsCache, legacy.lyricsOverrides)
+        assertEquals("[00:02.00]Legacy line", restored[7L]?.rawText)
+        assertEquals(0L, restored[7L]?.offsetMs)
+    }
+
+    @Test
     fun legacyV1V2LyricsOverridesRestoreWithSafeDefaults() {
         val restored = BackupLyricsLogic.entriesForRestore(
             lyricsCache = emptyMap(),
@@ -66,10 +77,11 @@ class BackupNameLogicTest {
         )
         val restored = BackupLyricsLogic.entriesForRestore(
             lyricsCache = mapOf(7L to detailed),
-            legacyOverrides = mapOf(7L to "Legacy raw text")
+            legacyOverrides = mapOf(7L to "Legacy raw text", 8L to "Legacy-only line")
         )
 
         assertEquals(detailed, restored[7L])
+        assertEquals("Legacy-only line", restored[8L]?.rawText)
     }
 
     @Test
