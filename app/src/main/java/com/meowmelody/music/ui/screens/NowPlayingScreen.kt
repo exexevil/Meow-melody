@@ -842,7 +842,7 @@ internal fun LyricsPanel(
                 listState.animateScrollToItem(activeIdx)
                 snapshotFlow {
                     listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
-                }.first { item -> item != null }
+                }.first { item -> item != null } ?: return@LaunchedEffect
             }
 
         val layoutInfo = listState.layoutInfo
