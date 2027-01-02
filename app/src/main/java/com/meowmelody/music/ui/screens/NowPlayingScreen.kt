@@ -404,7 +404,7 @@ fun NowPlayingScreen(
                     if (lyricsOpen) {
                         LyricsPanel(
                             lyrics = lyrics,
-                            allowBlur = performanceProfile.enableLiveBlur,
+                            allowBlur = true,
                             progressFlow = progressFlow,
                             onSeek = onSeek,
                             onEdit = { showLyricsEditor = true },
@@ -832,13 +832,20 @@ internal fun LyricsPanel(
             layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
         }.first { viewportHeight -> viewportHeight > 0 }
 
-        if (listState.layoutInfo.visibleItemsInfo.none { it.index == activeIdx }) {
-            listState.animateScrollToItem(activeIdx)
-        }
+        // If the active line is outside the viewport, bring it into view first.
+        // Then wait for LazyColumn to publish the updated layout before measuring its
+        // offset; reading layoutInfo immediately after a scroll can otherwise use stale
+        // item coordinates and silently skip the focus-centering step.
+        val activeItem = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == activeIdx }
+            ?: run {
+                listState.animateScrollToItem(activeIdx)
+                snapshotFlow {
+                    listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+                }.first { item -> item != null }
+            }
 
         val layoutInfo = listState.layoutInfo
-        val activeItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
-            ?: return@LaunchedEffect
         val scrollDelta = resolveLyricsFocusScrollDelta(
             itemOffsetPx = activeItem.offset,
             itemSizePx = activeItem.size,
