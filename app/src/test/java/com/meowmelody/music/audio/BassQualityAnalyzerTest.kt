@@ -9,6 +9,14 @@ import org.junit.Test
 class BassQualityAnalyzerTest {
 
     @Test
+    fun secondaryVolumeNegativeTrackIdsAreValidForBassProfiles() {
+        assertTrue(isValidBassAnalysisTrackId(-1L))
+        assertTrue(isValidBassAnalysisTrackId(Long.MIN_VALUE))
+        assertTrue(isValidBassAnalysisTrackId(1L))
+        assertEquals(false, isValidBassAnalysisTrackId(0L))
+    }
+
+    @Test
     fun cleanBassRichTrackGetsStrongerRecommendationThanBassPoorTrack() {
         val rich = analyzeSignal { time ->
             0.30f * sin(2.0 * PI * 55.0 * time).toFloat() +
