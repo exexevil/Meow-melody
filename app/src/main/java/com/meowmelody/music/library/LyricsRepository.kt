@@ -105,7 +105,6 @@ class LyricsRepository(
         null
             }
         }
-    }
 
     private fun findInSafTree(treeUri: Uri, targetNamesLower: Set<String>): Pair<String, String>? {
         return runCatching {
