@@ -3,6 +3,7 @@ package com.meowmelody.music.ai
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.meowmelody.music.core.PerformanceTiming
 import com.meowmelody.music.data.AppDatabase
 import com.meowmelody.music.data.TrackUserMetaEntity
 import com.meowmelody.music.domain.Track
@@ -25,28 +26,34 @@ class OnDeviceAiCoordinator(
         tracks: List<Track>,
         seedTrack: Track?,
         variationSeed: Int = 0
-    ): DjSessionPlan = withContext(Dispatchers.Default) {
-        MeowAiDjEngine.buildSession(
-            tracks = tracks,
-            seedTrack = seedTrack,
-            nowMs = System.currentTimeMillis(),
-            limit = 25,
-            variationSeed = variationSeed
-        )
+    ): DjSessionPlan = PerformanceTiming.measureSuspend("Meow.AI.djPlan") {
+        withContext(Dispatchers.Default) {
+            MeowAiDjEngine.buildSession(
+                tracks = tracks,
+                seedTrack = seedTrack,
+                nowMs = System.currentTimeMillis(),
+                limit = 25,
+                variationSeed = variationSeed
+            )
+        }
     }
 
     suspend fun generateAllMoodMixes(tracks: List<Track>): List<MoodMixResult> =
-        withContext(Dispatchers.Default) {
-            MoodMixGenerator.generateAllMixes(
-                tracks = tracks,
-                nowMs = System.currentTimeMillis(),
-                limit = 25
-            )
+        PerformanceTiming.measureSuspend("Meow.AI.moodMixes") {
+            withContext(Dispatchers.Default) {
+                MoodMixGenerator.generateAllMixes(
+                    tracks = tracks,
+                    nowMs = System.currentTimeMillis(),
+                    limit = 25
+                )
+            }
         }
 
     suspend fun auditLibrary(tracks: List<Track>): LibraryAssistantReport =
-        withContext(Dispatchers.Default) {
-            LibraryAssistantEngine.auditLibrary(tracks)
+        PerformanceTiming.measureSuspend("Meow.AI.libraryAudit") {
+            withContext(Dispatchers.Default) {
+                LibraryAssistantEngine.auditLibrary(tracks)
+            }
         }
 
     /**
