@@ -306,7 +306,7 @@ fun KawaiiNowPlayingContent(
                         ) {
                             LyricsPanel(
                                 lyrics = lyrics,
-                                allowBlur = performanceProfile.enableLiveBlur,
+                                allowBlur = true,
                                 progressFlow = progressFlow,
                                 onSeek = onSeek,
                                 onEdit = onEditLyrics,
