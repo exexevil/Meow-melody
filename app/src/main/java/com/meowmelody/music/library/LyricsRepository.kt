@@ -10,6 +10,7 @@ import com.meowmelody.music.data.LyricsCacheEntity
 import com.meowmelody.music.domain.LibraryLogic
 import com.meowmelody.music.domain.Track
 import com.meowmelody.music.domain.TrackLyrics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -217,6 +218,8 @@ class LyricsRepository(
                 .distinctBy { it.id }
                 .filter { it.trackName.isNotBlank() && (it.hasPlainLyrics || it.hasSyncedLyrics) }
                 .sortedBy { if (normalizeLyricsTitle(it.trackName) == requestedTitle) 0 else 1 }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             emptyList()
         } finally {
@@ -267,6 +270,8 @@ class LyricsRepository(
                 )
             )
             LibraryLogic.parseLyrics(track.id, raw, source)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         } finally {
