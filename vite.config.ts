@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // GitHub Pages publishes this project under /Meow-melody/, not the domain root.
+    base: '/Meow-melody/',
     plugins: [
       react(),
       tailwindcss(),
