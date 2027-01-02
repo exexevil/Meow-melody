@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,8 +90,8 @@ fun SongsScreen(
     val accent = LocalMeowAccent.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    var showSortMenu by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var showSortMenu by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
     val multiSelectActive = selectedIds.isNotEmpty()
 
     // Receive pre-filtered visibleTracks from LibraryViewModel; sort once per (tracks, sortOrder)

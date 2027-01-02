@@ -75,18 +75,51 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
 
-private enum class MeowAiTab(val label: String) {
+internal enum class MeowAiTab(val label: String) {
     DJ("AI DJ"),
     MOODS("Mood Mixes"),
     ASSISTANT("Library Assistant"),
     DEVICE("Device AI")
 }
 
+/**
+ * Activity-root scoped state for AI screens. The pager remains lazy, but completed
+ * local AI work survives when a destination leaves composition.
+ */
+internal class MeowAiScreenState {
+    val activeTab = mutableStateOf(MeowAiTab.DJ)
+    val useSeedTrack = mutableStateOf(true)
+    val djRefreshCounter = mutableIntStateOf(0)
+    val djItems = mutableStateOf<List<DjRecommendation>>(emptyList())
+    val djSubtitle = mutableStateOf("")
+    val selectedMood = mutableStateOf(MoodCategory.CHILL)
+    val moodMixes = mutableStateOf<List<MoodMixResult>>(emptyList())
+    val assistantReport = mutableStateOf<LibraryAssistantReport?>(null)
+    val verifiedDuplicates = mutableStateOf<List<DuplicateAuditGroup>?>(null)
+    val verifyJob = mutableStateOf<Job?>(null)
+    val undoSnapshot = mutableStateOf<LibraryAssistantUndoSnapshot?>(null)
+    val pendingProposals = mutableStateOf<List<TagCleanupProposal>?>(null)
+    val playlistNamePrompt = mutableStateOf<Pair<String, List<Track>>?>(null)
+
+    // Identity-based request markers avoid hashing a potentially large track library.
+    var lastDjTracks: List<Track>? = null
+    var lastDjSeedTrackId: Long? = null
+    var lastDjUseSeedTrack: Boolean? = null
+    var lastDjRefreshCounter: Int? = null
+    var hasDjPlan: Boolean = false
+    var lastMoodTracks: List<Track>? = null
+    var lastAssistantTracks: List<Track>? = null
+}
+
+@Composable
+internal fun rememberMeowAiScreenState(): MeowAiScreenState = remember { MeowAiScreenState() }
+
 @Composable
 fun MeowAiScreen(
     tracks: List<Track>,
     currentTrack: Track?,
     aiCoordinator: OnDeviceAiCoordinator,
+    screenState: MeowAiScreenState,
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
     onAddToQueue: (List<Track>) -> Unit,
     onSavePlaylist: (String, List<Track>) -> Unit,
@@ -95,26 +128,33 @@ fun MeowAiScreen(
     val accent = LocalMeowAccent.current
     val scope = rememberCoroutineScope()
 
-    var activeTab by remember { mutableStateOf(MeowAiTab.DJ) }
-    var useSeedTrack by remember { mutableStateOf(true) }
-    var djRefreshCounter by remember { mutableIntStateOf(0) }
-    var djItems by remember { mutableStateOf<List<DjRecommendation>>(emptyList()) }
-    var djSubtitle by remember { mutableStateOf("") }
+    var activeTab by screenState.activeTab
+    var useSeedTrack by screenState.useSeedTrack
+    var djRefreshCounter by screenState.djRefreshCounter
+    var djItems by screenState.djItems
+    var djSubtitle by screenState.djSubtitle
 
-    var selectedMood by remember { mutableStateOf(MoodCategory.CHILL) }
-    var moodMixes by remember { mutableStateOf<List<MoodMixResult>>(emptyList()) }
+    var selectedMood by screenState.selectedMood
+    var moodMixes by screenState.moodMixes
 
-    var assistantReport by remember { mutableStateOf<LibraryAssistantReport?>(null) }
-    var verifiedDuplicates by remember { mutableStateOf<List<DuplicateAuditGroup>?>(null) }
-    var verifyJob by remember { mutableStateOf<Job?>(null) }
-    var undoSnapshot by remember { mutableStateOf<LibraryAssistantUndoSnapshot?>(null) }
+    var assistantReport by screenState.assistantReport
+    var verifiedDuplicates by screenState.verifiedDuplicates
+    var verifyJob by screenState.verifyJob
+    var undoSnapshot by screenState.undoSnapshot
 
-    var pendingProposals by remember { mutableStateOf<List<TagCleanupProposal>?>(null) }
-    var playlistNamePrompt by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
+    var pendingProposals by screenState.pendingProposals
+    var playlistNamePrompt by screenState.playlistNamePrompt
 
     val capability = remember(aiCoordinator) { aiCoordinator.inspectCapability() }
 
     LaunchedEffect(tracks, currentTrack?.id, useSeedTrack, djRefreshCounter) {
+        val seedTrackId = if (useSeedTrack) currentTrack?.id else null
+        val isSameRequest = screenState.lastDjTracks === tracks &&
+            screenState.lastDjSeedTrackId == seedTrackId &&
+            screenState.lastDjUseSeedTrack == useSeedTrack &&
+            screenState.lastDjRefreshCounter == djRefreshCounter
+        if (screenState.hasDjPlan && isSameRequest) return@LaunchedEffect
+
         val plan = aiCoordinator.generateDjPlan(
             tracks = tracks,
             seedTrack = if (useSeedTrack) currentTrack else null,
@@ -122,15 +162,22 @@ fun MeowAiScreen(
         )
         djItems = plan.items
         djSubtitle = plan.subtitle
+        screenState.lastDjTracks = tracks
+        screenState.lastDjSeedTrackId = seedTrackId
+        screenState.lastDjUseSeedTrack = useSeedTrack
+        screenState.lastDjRefreshCounter = djRefreshCounter
+        screenState.hasDjPlan = true
     }
 
     LaunchedEffect(tracks, activeTab) {
-        if (activeTab == MeowAiTab.MOODS || moodMixes.isEmpty()) {
+        if (activeTab == MeowAiTab.MOODS && screenState.lastMoodTracks !== tracks) {
             moodMixes = aiCoordinator.generateAllMoodMixes(tracks)
+            screenState.lastMoodTracks = tracks
         }
-        if (activeTab == MeowAiTab.ASSISTANT) {
+        if (activeTab == MeowAiTab.ASSISTANT && screenState.lastAssistantTracks !== tracks) {
             assistantReport = aiCoordinator.auditLibrary(tracks)
             verifiedDuplicates = null
+            screenState.lastAssistantTracks = tracks
         }
     }
 

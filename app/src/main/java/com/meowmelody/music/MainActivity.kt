@@ -48,6 +48,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +116,7 @@ import com.meowmelody.music.ui.screens.FoldersScreen
 import com.meowmelody.music.ui.screens.GenresScreen
 import com.meowmelody.music.ui.screens.HomeScreen
 import com.meowmelody.music.ui.screens.MeowAiScreen
+import com.meowmelody.music.ui.screens.rememberMeowAiScreenState
 import com.meowmelody.music.ui.screens.MoreDirectoryScreen
 import com.meowmelody.music.ui.screens.NowPlayingScreen
 import com.meowmelody.music.ui.screens.PlaylistsScreen
@@ -126,6 +130,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+private val navHistorySaver = listSaver<List<NavDestinationId>, String>(
+    save = { history -> history.map { it.name } },
+    restore = { names ->
+        names.mapNotNull { name ->
+            runCatching { NavDestinationId.valueOf(name) }.getOrNull()
+        }
+    }
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -428,12 +441,14 @@ private fun MeowMelodyRootApp(
     val primaryItems = remember(customization.navConfig.items) {
         NavigationLogic.primaryItems(customization.navConfig)
     }
-    var activeDestination by remember {
+    var activeDestination by rememberSaveable {
         val restored = libraryViewModel.savedDestinationName()
             ?.let { name -> runCatching { NavDestinationId.valueOf(name) }.getOrNull() }
         mutableStateOf(restored ?: customization.navConfig.defaultDestination)
     }
-    var navHistory by remember { mutableStateOf<List<NavDestinationId>>(emptyList()) }
+    var navHistory by rememberSaveable(stateSaver = navHistorySaver) {
+        mutableStateOf(emptyList())
+    }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var showNavEditor by remember { mutableStateOf(false) }
@@ -446,6 +461,9 @@ private fun MeowMelodyRootApp(
         initialPage = primaryItems.indexOfFirst { it.id == activeDestination }.coerceAtLeast(0),
         pageCount = { primaryItems.size }
     )
+    // Preserve saveable UI state by destination ID without eagerly composing every tab.
+    val destinationStateHolder = rememberSaveableStateHolder()
+    val meowAiScreenState = rememberMeowAiScreenState()
 
     // Keep activeDestination + navHistory aligned with pager swipes
     LaunchedEffect(pagerState.currentPage, primaryItems) {
@@ -935,6 +953,7 @@ private fun MeowMelodyRootApp(
                 tracks = library.visibleTracks,
                 currentTrack = playbackMeta.currentTrack,
                 aiCoordinator = container.aiCoordinator,
+                screenState = meowAiScreenState,
                 onPlayTracks = { list, idx, shuffle -> container.playbackController.playTracks(list, idx, shuffle) },
                 onAddToQueue = { container.playbackController.addToQueue(it) },
                 onSavePlaylist = { name, list ->
@@ -1021,16 +1040,24 @@ private fun MeowMelodyRootApp(
                                 if (inPrimary) {
                                     HorizontalPager(
                                         state = pagerState,
-                                        // Defer neighbouring pages until the user navigates.
+                                        // Keep pages lazy for low-memory devices. Stable keys restore the
+                                        // correct destination state even when tabs are reordered.
                                         beyondViewportPageCount = 0,
+                                        key = { page ->
+                                            primaryItems.getOrNull(page)?.id?.name ?: "page_$page"
+                                        },
                                         userScrollEnabled = customization.navConfig.swipeNavigationEnabled,
                                         modifier = Modifier.fillMaxSize()
                                     ) { page ->
                                         val dest = primaryItems.getOrNull(page)?.id ?: NavDestinationId.HOME
-                                        renderDestination(dest)
+                                        destinationStateHolder.SaveableStateProvider(dest.name) {
+                                            renderDestination(dest)
+                                        }
                                     }
                                 } else {
-                                    renderDestination(activeDestination)
+                                    destinationStateHolder.SaveableStateProvider(activeDestination.name) {
+                                        renderDestination(activeDestination)
+                                    }
                                 }
                             }
                         }

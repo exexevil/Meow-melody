@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -91,7 +92,7 @@ fun SearchScreen(
     onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
     onToggleHide: (Track) -> Unit = {}
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf(SearchResults()) }
     var smartChips by remember { mutableStateOf<List<SearchFilterChip>>(emptyList()) }
     val accent = LocalMeowAccent.current
@@ -283,8 +284,8 @@ fun QueueScreen(
     onDeleteSavedQueue: (String) -> Unit
 ) {
     val accent = LocalMeowAccent.current
-    var showSavePlaylistDialog by remember { mutableStateOf(false) }
-    var showSaveQueueDialog by remember { mutableStateOf(false) }
+    var showSavePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+    var showSaveQueueDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         Row(
@@ -387,7 +388,7 @@ fun QueueScreen(
     }
 
     if (showSaveQueueDialog) {
-        var name by remember { mutableStateOf("Saved Queue") }
+        var name by rememberSaveable { mutableStateOf("Saved Queue") }
         AlertDialog(
             onDismissRequest = { showSaveQueueDialog = false },
             title = { Text("Save Queue Snapshot") },
@@ -409,7 +410,7 @@ fun QueueScreen(
     }
 
     if (showSavePlaylistDialog) {
-        var name by remember { mutableStateOf("My Playlist") }
+        var name by rememberSaveable { mutableStateOf("My Playlist") }
         AlertDialog(
             onDismissRequest = { showSavePlaylistDialog = false },
             title = { Text("Save Queue as Playlist") },
