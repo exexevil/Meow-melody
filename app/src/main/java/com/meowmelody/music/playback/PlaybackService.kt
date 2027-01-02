@@ -248,11 +248,6 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     playCountTracker.clear()
                 }
-                // REPEAT means the final item has ended and Media3 wrapped to the queue start.
-                // Refresh is permitted only at that boundary, never in the middle of a song.
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
-                    replaceEndlessQueueAtBoundary()
-                }
                 updateWidgetsFromPlayer()
                 scheduleCrossfadeMonitor()
                 scheduleQueueSnapshotSave()
@@ -281,15 +276,13 @@ class PlaybackService : MediaLibraryService() {
                 when {
                     endlessInternalPlaylistMutation -> Unit
                     endlessRestorePending -> {
-                        // Media3 has just installed the persisted Endless Playback queue.
+                        // Reconcile the restored snapshot with the full library before playback.
+                        // The saved elapsed counter remains intact during this expansion.
                         endlessRestorePending = false
-                        endlessManagedQueueIds = currentQueueMediaIds()
-                        if (isEndlessQueue && currentPrefs.endlessPlayback) {
-                            startEndlessQueueTimer()
-                            if (endlessQueueElapsedMs >= ENDLESS_QUEUE_REFRESH_INTERVAL_MS) {
-                                endlessQueueRefreshDue = true
-                                prepareNextEndlessQueue()
-                            }
+                        if (isEndlessQueue && currentPrefs.endlessPlayback && player.mediaItemCount > 0) {
+                            beginEndlessQueueFromCurrentPlaylist(preserveElapsed = true)
+                        } else if (player.mediaItemCount == 0) {
+                            resetEndlessQueueState(clearPersistedElapsed = false)
                         }
                     }
                     isEndlessQueue && endlessManagedQueueIds == currentQueueMediaIds() -> Unit
@@ -301,10 +294,14 @@ class PlaybackService : MediaLibraryService() {
             override fun onRepeatModeChanged(repeatMode: Int) {
                 crossfadeDeckPlayer?.repeatMode = repeatMode
                 if (isEndlessQueue && currentPrefs.endlessPlayback) {
-                    val requiredMode = if (player.mediaItemCount <= 1) {
-                        Player.REPEAT_MODE_ONE
-                    } else {
-                        Player.REPEAT_MODE_ALL
+                    val canFinishCurrentQueue = PlaybackHelpers.hasPreparedEndlessQueue(
+                        refreshDue = endlessQueueRefreshDue,
+                        preparedTrackCount = preparedEndlessQueue?.size ?: 0
+                    )
+                    val requiredMode = when {
+                        canFinishCurrentQueue -> Player.REPEAT_MODE_OFF
+                        player.mediaItemCount <= 1 -> Player.REPEAT_MODE_ONE
+                        else -> Player.REPEAT_MODE_ALL
                     }
                     if (repeatMode != requiredMode) player.repeatMode = requiredMode
                 }
@@ -320,11 +317,40 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
-                    // The final item in a non-repeating playlist reaches STATE_ENDED without
-                    // transitioning to another MediaItem, so account for its completed boundary.
+                    val resumePlayback = player.playWhenReady
+                    val sleepState = sleepTimerManager.state.value
+                    val sleepTimerExpiresAtBoundary = when (sleepState.mode) {
+                        SleepTimerMode.END_OF_TRACK -> true
+                        SleepTimerMode.TRACK_COUNT -> sleepState.tracksRemaining <= 1
+                        else -> false
+                    }
                     sleepTimerManager.notifyTrackTransition()
                     cancelActiveCrossfade("playback_ended")
                     stopPlayCountTicker()
+
+                    if (isEndlessQueue && currentPrefs.endlessPlayback &&
+                        !sleepTimerExpiresAtBoundary && player.mediaItemCount > 0
+                    ) {
+                        val canInstallPreparedQueue = PlaybackHelpers.hasPreparedEndlessQueue(
+                            refreshDue = endlessQueueRefreshDue,
+                            preparedTrackCount = preparedEndlessQueue?.size ?: 0
+                        )
+                        if (canInstallPreparedQueue) {
+                            replaceEndlessQueueAfterCompletion(resumePlayback)
+                        } else {
+                            // Keep the current queue cycling if the successor is not ready yet.
+                            player.repeatMode = if (player.mediaItemCount <= 1) {
+                                Player.REPEAT_MODE_ONE
+                            } else {
+                                Player.REPEAT_MODE_ALL
+                            }
+                            player.seekToDefaultPosition(0)
+                            if (endlessQueueRefreshDue) prepareNextEndlessQueue()
+                            if (resumePlayback) player.play() else player.pause()
+                        }
+                        updateWidgetsFromPlayer()
+                        return
+                    }
                 } else if (playbackState == Player.STATE_IDLE) {
                     cancelActiveCrossfade("playback_stopped")
                     stopPlayCountTicker()
@@ -421,11 +447,8 @@ class PlaybackService : MediaLibraryService() {
                         disableEndlessQueue()
                     }
                 } else if (!wasEndlessEnabled || !isEndlessQueue) {
-                    when {
-                        player.mediaItemCount == 1 && player.currentMediaItem != null ->
-                            beginEndlessQueueFromSingleTrack()
-                        player.mediaItemCount > 1 ->
-                            beginEndlessQueueFromCurrentPlaylist()
+                    if (player.mediaItemCount > 0) {
+                        beginEndlessQueueFromCurrentPlaylist()
                     }
                 } else if (isEndlessQueue) {
                     startEndlessQueueTimer()
@@ -462,9 +485,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * A one-item source (album, folder, search result, playlist, etc.) is expanded with the
-     * rest of the visible local library. The current item stays first and Media3's existing
-     * shuffle setting controls the expanded playlist order.
+     * A selected song, album, folder, search result, or playlist keeps its original order.
+     * Endless Playback appends every other visible local track exactly once, using the
+     * player's existing shuffle state without enabling or regenerating shuffle itself.
      */
     private fun handleExternalPlaylistChange() {
         val singleMediaId = player.currentMediaItem?.mediaId
@@ -484,108 +507,94 @@ class PlaybackService : MediaLibraryService() {
         if (isEndlessQueue) {
             resetEndlessQueueState(clearPersistedElapsed = true, updatePlayerRepeatMode = true)
         }
-        when {
-            currentPrefs.endlessPlayback && player.mediaItemCount == 1 && player.currentMediaItem != null ->
-                beginEndlessQueueFromSingleTrack()
-            currentPrefs.endlessPlayback && player.mediaItemCount > 1 ->
-                beginEndlessQueueFromCurrentPlaylist()
+        if (currentPrefs.endlessPlayback && player.mediaItemCount > 0) {
+            beginEndlessQueueFromCurrentPlaylist()
         }
     }
 
-    private fun beginEndlessQueueFromCurrentPlaylist() {
-        if (!::player.isInitialized || !currentPrefs.endlessPlayback || player.mediaItemCount <= 1) return
-        if (isEndlessQueue && endlessManagedQueueIds == currentQueueMediaIds()) return
+    private fun beginEndlessQueueFromCurrentPlaylist(preserveElapsed: Boolean = false) {
+        if (!::player.isInitialized || !currentPrefs.endlessPlayback || player.mediaItemCount == 0) return
 
-        endlessRequestGeneration++
-        endlessSeedJob?.cancel()
-        endlessRefreshJob?.cancel()
-        endlessQueueTimerJob?.cancel()
-        endlessSeedTargetMediaId = null
-        preparedEndlessQueue = null
-        endlessQueueRefreshDue = false
-        endlessQueueElapsedMs = 0L
-
-        // Multi-track album/playlist/folder queues stay intact for this cycle. Media3 repeats
-        // the complete current queue; after the standard interval the full local library is
-        // prepared and will replace it only after the last current item completes.
-        isEndlessQueue = true
-        endlessManagedQueueIds = currentQueueMediaIds()
-        player.repeatMode = Player.REPEAT_MODE_ALL
-        persistEndlessQueueElapsed(0L)
-        startEndlessQueueTimer()
-        scheduleQueueSnapshotSave()
-    }
-
-    private fun beginEndlessQueueFromSingleTrack() {
-        if (!::player.isInitialized || !currentPrefs.endlessPlayback || player.mediaItemCount != 1) return
-        val currentItem = player.currentMediaItem ?: return
-        val mediaId = currentItem.mediaId
-        if (endlessSeedTargetMediaId == mediaId &&
-            (endlessSeedJob?.isActive == true || isEndlessQueue)
-        ) return
+        val queuedIdsAtStart = currentQueueMediaIds()
+        if (isEndlessQueue && endlessManagedQueueIds == queuedIdsAtStart) {
+            startEndlessQueueTimer()
+            if (endlessQueueRefreshDue) prepareNextEndlessQueue()
+            return
+        }
 
         endlessRequestGeneration++
         val generation = endlessRequestGeneration
         endlessSeedJob?.cancel()
         endlessRefreshJob?.cancel()
         endlessQueueTimerJob?.cancel()
-        endlessSeedTargetMediaId = mediaId
+        endlessSeedTargetMediaId = player.currentMediaItem?.mediaId
+            .takeIf { player.mediaItemCount == 1 }
         preparedEndlessQueue = null
-        endlessQueueRefreshDue = false
-        endlessQueueElapsedMs = 0L
 
-        // If library discovery takes longer than the current song, repeat that song instead
-        // of allowing the one-item playlist to reach STATE_ENDED.
-        player.repeatMode = Player.REPEAT_MODE_ONE
-        persistEndlessQueueElapsed(0L)
+        if (!preserveElapsed) {
+            endlessQueueRefreshDue = false
+            endlessQueueElapsedMs = 0L
+            persistEndlessQueueElapsed(0L)
+        }
 
+        isEndlessQueue = true
+        endlessManagedQueueIds = queuedIdsAtStart
+        // A one-item queue repeats safely while the library is scanned; larger source queues
+        // keep playing in order while their missing library tracks are appended in the background.
+        player.repeatMode = if (player.mediaItemCount <= 1) {
+            Player.REPEAT_MODE_ONE
+        } else {
+            Player.REPEAT_MODE_ALL
+        }
+
+        val queuedUrisAtStart = currentQueueMediaUris()
         endlessSeedJob = serviceScope.launch {
-            val additions = runCatching {
-                withContext(endlessQueueDispatcher) {
-                    buildVisibleLibraryMediaItems(
-                        excludedMediaId = mediaId,
-                        excludedUri = currentItem.localConfiguration?.uri?.toString()
-                    )
-                }
-            }.getOrDefault(emptyList())
+            val libraryItems = try {
+                withContext(endlessQueueDispatcher) { buildVisibleLibraryMediaItems() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
 
             if (generation != endlessRequestGeneration ||
                 !currentPrefs.endlessPlayback ||
-                player.mediaItemCount != 1 ||
-                player.currentMediaItem?.mediaId != mediaId
+                currentQueueMediaIds() != queuedIdsAtStart
             ) return@launch
 
-            if (additions.isEmpty()) {
-                // The device has no other visible local tracks. Repeat the only available song.
-                isEndlessQueue = true
-                endlessManagedQueueIds = currentQueueMediaIds()
-                player.repeatMode = Player.REPEAT_MODE_ONE
-                endlessSeedTargetMediaId = null
-                scheduleQueueSnapshotSave()
-                return@launch
+            val additionalIds = PlaybackHelpers.additionalLibraryTrackIds(
+                currentQueueTrackIds = queuedIdsAtStart,
+                libraryTrackIds = libraryItems.map { it.mediaId }
+            ).toHashSet()
+            val additions = libraryItems.filter { item ->
+                val itemUri = item.localConfiguration?.uri?.toString()
+                item.mediaId in additionalIds &&
+                    (itemUri == null || itemUri !in queuedUrisAtStart)
+            }.distinctBy { it.mediaId }
+
+            if (additions.isNotEmpty()) {
+                endlessInternalPlaylistMutation = true
+                try {
+                    player.addMediaItems(additions)
+                } finally {
+                    endlessInternalPlaylistMutation = false
+                }
             }
 
-            endlessInternalPlaylistMutation = true
-            try {
-                // Add first while the one-item safety repeat is active. Once the timeline
-                // contains the full library, switch to Repeat All for queue-boundary refresh.
-                player.addMediaItems(additions)
-                isEndlessQueue = true
-                endlessManagedQueueIds = currentQueueMediaIds()
-                player.repeatMode = Player.REPEAT_MODE_ALL
-            } finally {
-                endlessInternalPlaylistMutation = false
-            }
+            endlessManagedQueueIds = currentQueueMediaIds()
             endlessSeedTargetMediaId = null
+            player.repeatMode = if (player.mediaItemCount <= 1) {
+                Player.REPEAT_MODE_ONE
+            } else {
+                Player.REPEAT_MODE_ALL
+            }
             startEndlessQueueTimer()
+            if (endlessQueueRefreshDue) prepareNextEndlessQueue()
             scheduleQueueSnapshotSave()
         }
     }
 
-    private suspend fun buildVisibleLibraryMediaItems(
-        excludedMediaId: String? = null,
-        excludedUri: String? = null
-    ): List<MediaItem> {
+    private suspend fun buildVisibleLibraryMediaItems(): List<MediaItem> {
         val dao = appContainer.database.trackDao()
         val items = ArrayList<MediaItem>()
         var offset = 0
@@ -597,10 +606,6 @@ class PlaybackService : MediaLibraryService() {
                 .associateBy { it.trackId }
 
             for (entity in page) {
-                if (entity.id.toString() == excludedMediaId ||
-                    entity.contentUri == excludedUri
-                ) continue
-
                 val track = entity.toDomain(metadataById[entity.id])
                 if (!track.isHidden && track.contentUri.isNotBlank()) {
                     items += entity.toEndlessMediaItem(track)
@@ -612,7 +617,7 @@ class PlaybackService : MediaLibraryService() {
             // Let other background work run between database pages on large libraries.
             yield()
         }
-        return items
+        return items.distinctBy { it.mediaId }
     }
 
     private fun com.meowmelody.music.data.TrackEntity.toEndlessMediaItem(
@@ -638,6 +643,15 @@ class PlaybackService : MediaLibraryService() {
     private fun currentQueueMediaIds(): List<String> {
         if (!::player.isInitialized || player.mediaItemCount == 0) return emptyList()
         return List(player.mediaItemCount) { index -> player.getMediaItemAt(index).mediaId }
+    }
+
+    private fun currentQueueMediaUris(): Set<String> {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return emptySet()
+        val uris = HashSet<String>(player.mediaItemCount)
+        repeat(player.mediaItemCount) { index ->
+            player.getMediaItemAt(index).localConfiguration?.uri?.toString()?.let(uris::add)
+        }
+        return uris
     }
 
     private fun startEndlessQueueTimer() {
@@ -690,36 +704,46 @@ class PlaybackService : MediaLibraryService() {
 
             if (items.isNotEmpty()) {
                 preparedEndlessQueue = items
+                // End the current cycle naturally once a successor is ready. This also
+                // turns off REPEAT_ONE for a single-track source queue.
+                player.repeatMode = Player.REPEAT_MODE_OFF
             }
             // If no visible music remains, keep the existing repeat queue running.
         }
     }
 
-    private fun replaceEndlessQueueAtBoundary() {
-        if (!isEndlessQueue || !currentPrefs.endlessPlayback || !endlessQueueRefreshDue) return
-        val nextItems = preparedEndlessQueue ?: run {
-            prepareNextEndlessQueue()
-            return
-        }
-        if (nextItems.isEmpty()) return
+    private fun replaceEndlessQueueAfterCompletion(resumePlayback: Boolean) {
+        val nextItems = preparedEndlessQueue
+            ?.takeIf {
+                PlaybackHelpers.hasPreparedEndlessQueue(endlessQueueRefreshDue, it.size)
+            }
+            ?: return
 
         val keepShuffle = player.shuffleModeEnabled
-        endlessInternalPlaylistMutation = true
-        try {
-            // Player keeps playWhenReady and starts the new queue at its first item.
-            // Playlist mutation is supported during playback; no stop/prepare cycle is needed.
-            player.setMediaItems(nextItems, 0, 0L)
-            endlessManagedQueueIds = nextItems.map { it.mediaId }
-            player.shuffleModeEnabled = keepShuffle
-            player.repeatMode = Player.REPEAT_MODE_ALL
-        } finally {
-            endlessInternalPlaylistMutation = false
-        }
-
         endlessQueueElapsedMs = 0L
         endlessQueueRefreshDue = false
         preparedEndlessQueue = null
         endlessRefreshJob = null
+
+        endlessInternalPlaylistMutation = true
+        try {
+            // The prior queue is already at STATE_ENDED. Install the next library cycle
+            // at its default position, rather than seeking a just-started repeated track.
+            player.setMediaItems(nextItems, 0, C.TIME_UNSET)
+            player.shuffleModeEnabled = keepShuffle
+            endlessManagedQueueIds = currentQueueMediaIds()
+            player.repeatMode = if (player.mediaItemCount <= 1) {
+                Player.REPEAT_MODE_ONE
+            } else {
+                Player.REPEAT_MODE_ALL
+            }
+            player.prepare()
+            if (resumePlayback) player.play() else player.pause()
+        } finally {
+            endlessInternalPlaylistMutation = false
+        }
+
+        endlessSeedTargetMediaId = null
         persistEndlessQueueElapsed(0L)
         scheduleQueueSnapshotSave()
     }
@@ -1251,37 +1275,62 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             serviceScope.launch {
+                // Only mark a restore pending after a valid, non-empty queue payload exists.
+                endlessRestorePending = false
                 val restored = runCatching {
                     if (!playbackPrefsLoaded) {
                         currentPrefs = appContainer.preferences.getCustomization().playbackPrefs
                         playbackPrefsLoaded = true
                     }
                     val saved = queueRepository.getActiveSnapshot()
-                    if (saved != null) {
-                        isEndlessQueue = currentPrefs.endlessPlayback &&
-                            saved.sourceLabel == ENDLESS_QUEUE_SOURCE_LABEL
-                        if (isEndlessQueue) {
-                            endlessRestorePending = true
-                            endlessQueueElapsedMs = appContainer.preferences.getEndlessQueueElapsedMs()
-                            endlessQueueRefreshDue =
-                                endlessQueueElapsedMs >= ENDLESS_QUEUE_REFRESH_INTERVAL_MS
+                    if (saved == null) {
+                        if (!player.isPlaying && player.mediaItemCount == 0) {
+                            resetEndlessQueueState(clearPersistedElapsed = false)
                         }
-                        player.shuffleModeEnabled = saved.isShuffled
-                        player.repeatMode = when {
-                            isEndlessQueue && saved.trackIds.size <= 1 -> Player.REPEAT_MODE_ONE
-                            isEndlessQueue -> Player.REPEAT_MODE_ALL
-                            saved.repeatMode == RepeatMode.ONE -> Player.REPEAT_MODE_ONE
-                            saved.repeatMode == RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-                            else -> Player.REPEAT_MODE_OFF
+                        null
+                    } else {
+                        val payload = buildMediaItemsForQueue(saved.id)
+                        if (payload == null || payload.mediaItems.isEmpty()) {
+                            if (!player.isPlaying && player.mediaItemCount == 0) {
+                                resetEndlessQueueState(clearPersistedElapsed = false)
+                            }
+                            null
+                        } else {
+                            val restoreEndless = currentPrefs.endlessPlayback &&
+                                saved.sourceLabel == ENDLESS_QUEUE_SOURCE_LABEL
+                            resetEndlessQueueState(clearPersistedElapsed = false)
+                            if (restoreEndless) {
+                                isEndlessQueue = true
+                                endlessRestorePending = true
+                                endlessManagedQueueIds = null
+                                endlessQueueElapsedMs = appContainer.preferences.getEndlessQueueElapsedMs()
+                                endlessQueueRefreshDue =
+                                    endlessQueueElapsedMs >= ENDLESS_QUEUE_REFRESH_INTERVAL_MS
+                            }
+
+                            player.shuffleModeEnabled = saved.isShuffled
+                            player.repeatMode = when {
+                                restoreEndless && payload.mediaItems.size <= 1 -> Player.REPEAT_MODE_ONE
+                                restoreEndless -> Player.REPEAT_MODE_ALL
+                                saved.repeatMode == RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                                saved.repeatMode == RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                                else -> Player.REPEAT_MODE_OFF
+                            }
+                            payload
                         }
-                        if (isEndlessQueue && endlessQueueRefreshDue) prepareNextEndlessQueue()
-                        buildMediaItemsForQueue(saved.id)
-                    } else null
-                }.getOrNull()
+                    }
+                }.getOrElse {
+                    endlessRestorePending = false
+                    if (!player.isPlaying && player.mediaItemCount == 0) {
+                        resetEndlessQueueState(clearPersistedElapsed = false)
+                    }
+                    null
+                }
 
                 if (restored != null) {
                     future.set(restored)
                 } else {
+                    endlessRestorePending = false
                     future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), C.INDEX_UNSET, C.TIME_UNSET))
                 }
             }

@@ -13,6 +13,26 @@ object PlaybackHelpers {
      * Tracks accumulated playing duration for a single track session so rapid skips
      * or duplicate transition callbacks never inflate play counts or play history.
      */
+    /**
+     * Returns library IDs missing from the active queue. Existing IDs and duplicates
+     * are excluded while the library's own order is retained.
+     */
+    fun additionalLibraryTrackIds(
+        currentQueueTrackIds: Iterable<String>,
+        libraryTrackIds: Iterable<String>
+    ): List<String> {
+        val alreadyQueued = currentQueueTrackIds.toHashSet()
+        return libraryTrackIds.filter { it.isNotBlank() && alreadyQueued.add(it) }
+    }
+
+    /**
+     * A prepared library queue may replace the current cycle only after the refresh
+     * interval is due and at least one successor track is ready.
+     */
+    fun hasPreparedEndlessQueue(refreshDue: Boolean, preparedTrackCount: Int): Boolean {
+        return refreshDue && preparedTrackCount > 0
+    }
+
     class PlayCountTracker {
         private var currentTrackId: Long? = null
         private var currentDurationMs: Long = 0L

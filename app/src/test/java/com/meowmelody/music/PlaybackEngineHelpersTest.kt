@@ -13,6 +13,23 @@ import org.junit.Test
 class PlaybackEngineHelpersTest {
 
     @Test
+    fun endlessQueueAppendsOnlyLibraryTracksMissingFromTheCurrentQueue() {
+        val additions = PlaybackHelpers.additionalLibraryTrackIds(
+            currentQueueTrackIds = listOf("12", "8", "12"),
+            libraryTrackIds = listOf("8", "12", "4", "4", "19", "2", "")
+        )
+
+        assertEquals(listOf("4", "19", "2"), additions)
+    }
+
+    @Test
+    fun endlessQueueRefreshRequiresADueIntervalAndAReadyTrack() {
+        assertFalse(PlaybackHelpers.hasPreparedEndlessQueue(refreshDue = false, preparedTrackCount = 8))
+        assertFalse(PlaybackHelpers.hasPreparedEndlessQueue(refreshDue = true, preparedTrackCount = 0))
+        assertTrue(PlaybackHelpers.hasPreparedEndlessQueue(refreshDue = true, preparedTrackCount = 1))
+    }
+
+    @Test
     fun playCountTrackerIgnoresInstantSkipsAndCountsOnceAtThreshold() {
         val tracker = PlaybackHelpers.PlayCountTracker()
         tracker.onTrackStarted(trackId = 42L, durationMs = 200_000L) // threshold = 30s
