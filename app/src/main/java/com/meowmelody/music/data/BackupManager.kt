@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
 import com.meowmelody.music.domain.AppearancePreset
+import com.meowmelody.music.domain.LyricsBackupEntry
 import com.meowmelody.music.domain.MeowMelodyBackup
 import com.meowmelody.music.domain.Playlist
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,18 @@ private suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T
         throw cancelled
     } catch (error: Exception) {
         Result.failure(error)
+    }
+}
+
+internal object BackupLyricsLogic {
+    fun entriesForRestore(
+        lyricsCache: Map<Long, LyricsBackupEntry>,
+        legacyOverrides: Map<Long, String>
+    ): Map<Long, LyricsBackupEntry> = when {
+        lyricsCache.isNotEmpty() -> lyricsCache
+        else -> legacyOverrides.mapValues { (_, rawText) ->
+            LyricsBackupEntry(rawText = rawText, sourceLabel = "Restored")
+        }
     }
 }
 
@@ -69,7 +82,14 @@ class BackupManager(
                     trackIds = entries.map { it.trackId }
                 )
             }
-            val lyrics = database.extrasDao().getAllLyrics().associate { it.trackId to it.rawText }
+            val lyrics = database.extrasDao().getAllLyrics().associate { entry ->
+                entry.trackId to LyricsBackupEntry(
+                    rawText = entry.rawText,
+                    offsetMs = entry.offsetMs,
+                    sourceLabel = entry.sourceLabel,
+                    updatedAtMs = entry.updatedAtMs
+                )
+            }
             val excluded = database.extrasDao().getExcludedFolders()
 
             val backup = MeowMelodyBackup(
@@ -82,7 +102,7 @@ class BackupManager(
                 ratings = userMeta.filter { it.rating > 0 }.associate { it.trackId to it.rating },
                 notes = userMeta.filter { it.notes.isNotBlank() }.associate { it.trackId to it.notes },
                 tags = userMeta.filter { it.personalTags.isNotBlank() }.associate { it.trackId to it.personalTags },
-                lyricsOverrides = lyrics,
+                lyricsCache = lyrics,
                 equalizerProfiles = eqProfiles,
                 excludedFolders = excluded
             )
@@ -154,11 +174,20 @@ class BackupManager(
                 }
 
                 val extrasDao = database.extrasDao()
-                backup.lyricsOverrides.forEach { (trackId, text) ->
-                    if (text.isNotBlank()) {
-                        extrasDao.upsertLyrics(LyricsCacheEntity(trackId = trackId, rawText = text, sourceLabel = "Restored"))
+                BackupLyricsLogic.entriesForRestore(backup.lyricsCache, backup.lyricsOverrides)
+                    .forEach { (trackId, entry) ->
+                        if (entry.rawText.isNotBlank()) {
+                            extrasDao.upsertLyrics(
+                                LyricsCacheEntity(
+                                    trackId = trackId,
+                                    rawText = entry.rawText,
+                                    offsetMs = entry.offsetMs,
+                                    sourceLabel = entry.sourceLabel.ifBlank { "Restored" },
+                                    updatedAtMs = entry.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                                )
+                            )
+                        }
                     }
-                }
                 backup.excludedFolders.forEach { path ->
                     if (path.isNotBlank()) {
                         extrasDao.excludeFolder(ExcludedFolderEntity(path))
@@ -214,7 +243,7 @@ class BackupManager(
     }
 
     companion object {
-        const val CURRENT_BACKUP_VERSION = 2
+        const val CURRENT_BACKUP_VERSION = 3
         private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
         private const val MAX_PRESET_BYTES = 1024 * 1024
     }
