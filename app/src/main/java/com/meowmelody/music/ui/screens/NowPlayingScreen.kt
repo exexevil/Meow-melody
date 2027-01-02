@@ -59,6 +59,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -801,6 +802,22 @@ internal fun LyricsPanel(
         if (lyrics != null) LibraryLogic.findActiveLyricIndex(lyrics, progress.positionMs) else -1
     }
 
+    // During playback, focus the active timed line. While the user browses manually (or
+    // the lyrics are unsynced), focus the row nearest the viewport center instead.
+    val focusIdx by remember(listState, activeIdx, autoScrollPausedByUser, lyrics?.isSynced) {
+        derivedStateOf {
+            if (lyrics?.isSynced == true && activeIdx >= 0 && !autoScrollPausedByUser) {
+                activeIdx
+            } else {
+                val layoutInfo = listState.layoutInfo
+                val viewportCenterPx = layoutInfo.viewportSize.height / 2f
+                layoutInfo.visibleItemsInfo.minByOrNull { item ->
+                    abs(item.offset + item.size / 2f - viewportCenterPx)
+                }?.index ?: -1
+            }
+        }
+    }
+
     LaunchedEffect(lyrics?.trackId, lyrics?.lines?.size, activeIdx, autoScrollPausedByUser) {
         if (lyrics?.isSynced != true || activeIdx < 0 || autoScrollPausedByUser) {
             return@LaunchedEffect
@@ -890,19 +907,21 @@ internal fun LyricsPanel(
                 ) {
                     itemsIndexed(lyrics.lines, key = { idx, line -> "${idx}_${line.timestampMs ?: -1L}" }, contentType = { _, _ -> "lyric_line" }) { idx, line ->
                         val isActive = idx == activeIdx
-                        val distanceFromActive = if (activeIdx >= 0) abs(idx - activeIdx) else Int.MAX_VALUE
+                        val isFocusLine = idx == focusIdx
+                        val distanceFromFocus = if (focusIdx >= 0) abs(idx - focusIdx) else Int.MAX_VALUE
                         val blurRadius = when {
-                            isActive || activeIdx < 0 || !lyrics.isSynced -> 0f
-                            distanceFromActive == 1 -> 1.2f
-                            distanceFromActive <= 3 -> 2.0f
+                            focusIdx < 0 || isFocusLine -> 0f
+                            distanceFromFocus == 1 -> 1.2f
+                            distanceFromFocus <= 3 -> 2.0f
                             else -> 3.0f
                         }
                         val inactiveAlpha = when {
-                            activeIdx < 0 -> 0.72f
-                            distanceFromActive == 1 -> 0.68f
-                            distanceFromActive <= 3 -> 0.52f
+                            isFocusLine -> 0.92f
+                            distanceFromFocus == 1 -> 0.68f
+                            distanceFromFocus <= 3 -> 0.52f
                             else -> 0.38f
                         }
+                        val highlightPlaybackLine = isActive && focusIdx == activeIdx
                         val blurModifier = if (
                             blurRadius > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                         ) {
@@ -913,15 +932,15 @@ internal fun LyricsPanel(
 
                         Text(
                             text = line.text,
-                            fontSize = if (isActive) 22.sp else 17.sp,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isActive) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = inactiveAlpha),
+                            fontSize = if (highlightPlaybackLine) 22.sp else 17.sp,
+                            fontWeight = if (highlightPlaybackLine) FontWeight.Bold else FontWeight.Normal,
+                            color = if (highlightPlaybackLine) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = inactiveAlpha),
                             textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(blurModifier)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (isActive) accent.copy(alpha = 0.10f) else Color.Transparent)
+                                .background(if (highlightPlaybackLine) accent.copy(alpha = 0.10f) else Color.Transparent)
                                 .clickable(enabled = line.timestampMs != null) {
                                     line.timestampMs?.let { onSeek(it) }
                                 }
