@@ -15,6 +15,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.audio.VisualizerConsumer
+import com.meowmelody.music.core.PerformanceTiming
 import com.meowmelody.music.domain.AudioOutputTarget
 import com.meowmelody.music.domain.NamedQueue
 import com.meowmelody.music.domain.PlaybackHelpers
@@ -125,15 +126,20 @@ class PlaybackController(
         if (controller != null) return
         if (controllerFuture != null) return
         val attemptId = ++connectAttemptGeneration
+        val connectTiming = PerformanceTiming.startAsync("Meow.Playback.controllerConnect")
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         controllerFuture = future
         future.addListener(
             {
-                if (attemptId != connectAttemptGeneration) return@addListener
+                if (attemptId != connectAttemptGeneration) {
+                    PerformanceTiming.finish(connectTiming, "superseded")
+                    return@addListener
+                }
                 val mediaController = try {
                     future.get()
                 } catch (t: Throwable) {
+                    PerformanceTiming.finish(connectTiming, "failed")
                     controllerFuture = null
                     controller = null
                     PlaybackServiceBridge.postError("Could not connect to playback service. Tap play to retry.")
@@ -144,6 +150,7 @@ class PlaybackController(
                 syncMetadataAndProgress()
                 lastVisualizerCommandActive?.let { sendVisualizerActiveCommand(it) }
                 flushPendingCommands()
+                PerformanceTiming.finish(connectTiming)
             },
             ContextCompat.getMainExecutor(context)
         )
@@ -378,17 +385,18 @@ class PlaybackController(
         executePlayTracks(player, tracks, startIndex, shuffle)
     }
 
-    private fun executePlayTracks(player: MediaController, tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
-        externalTrackCache = null
-        dismissError()
-        val items = tracks.map { it.toMediaItem() }
-        val safeIdx = startIndex.coerceIn(0, items.lastIndex)
-        player.setMediaItems(items, safeIdx, 0L)
-        player.shuffleModeEnabled = shuffle
-        player.prepare()
-        player.play()
-        syncMetadataAndProgress()
-    }
+    private fun executePlayTracks(player: MediaController, tracks: List<Track>, startIndex: Int, shuffle: Boolean) =
+        PerformanceTiming.measure("Meow.Playback.installTrackQueue") {
+            externalTrackCache = null
+            dismissError()
+            val items = tracks.map { it.toMediaItem() }
+            val safeIdx = startIndex.coerceIn(0, items.lastIndex)
+            player.setMediaItems(items, safeIdx, 0L)
+            player.shuffleModeEnabled = shuffle
+            player.prepare()
+            player.play()
+            syncMetadataAndProgress()
+        }
 
     fun playSingleUri(uri: Uri, title: String, artist: String = "External Audio") {
         val player = controller
