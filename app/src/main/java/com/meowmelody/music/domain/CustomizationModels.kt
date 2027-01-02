@@ -330,6 +330,8 @@ data class HomeSectionConfig(
 @Serializable
 data class PlaybackPrefs(
     val gaplessPlayback: Boolean = true,
+    /** Repeat the complete active queue indefinitely when enabled. */
+    val endlessPlayback: Boolean = false,
     val crossfadeDurationMs: Int = 0,
     val fadeInOnPlayMs: Int = 250,
     val fadeOutOnPauseMs: Int = 200,

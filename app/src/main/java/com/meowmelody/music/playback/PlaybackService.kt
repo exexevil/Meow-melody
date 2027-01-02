@@ -107,6 +107,7 @@ class PlaybackService : MediaLibraryService() {
     private var queuePositionSnapshotJob: Job? = null
 
     private var currentPrefs = PlaybackPrefs()
+    private var lastEndlessPlaybackPreference: Boolean? = null
     private var sleepVolumeScale = 1f
     private var baseUserVolume = 1f
     private var fadeVolumeScale = 1f
@@ -179,6 +180,18 @@ class PlaybackService : MediaLibraryService() {
         )
 
         player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(
+                timeline: androidx.media3.common.Timeline,
+                reason: Int
+            ) {
+                // Queue restoration can restore its previous repeat mode. The explicit
+                // Endless Playback preference takes precedence when a new timeline is loaded.
+                if (currentPrefs.endlessPlayback && player.repeatMode != Player.REPEAT_MODE_ALL) {
+                    player.repeatMode = Player.REPEAT_MODE_ALL
+                    crossfadeDeckPlayer?.repeatMode = Player.REPEAT_MODE_ALL
+                }
+            }
+
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 if (audioSessionId > 0) {
                     container.audioEffectsManager.attachToSession(audioSessionId)
@@ -353,6 +366,7 @@ class PlaybackService : MediaLibraryService() {
         serviceScope.launch {
             container.preferences.customizationFlow.collect { state ->
                 currentPrefs = state.playbackPrefs
+                applyEndlessPlaybackPreference()
                 mainBalanceProcessor.updateSettings(currentPrefs.stereoBalance, currentPrefs.monoAudio)
                 crossfadeBalanceProcessor.updateSettings(currentPrefs.stereoBalance, currentPrefs.monoAudio)
 
@@ -381,6 +395,22 @@ class PlaybackService : MediaLibraryService() {
             sleepTimerManager.state.collect { st ->
                 PlaybackServiceBridge.updateSleepTimerState(st)
             }
+        }
+    }
+
+    /**
+     * Applies the persisted preference only when its value changes. With Endless Playback
+     * disabled, manual repeat-mode controls and restored queue repeat settings remain intact.
+     */
+    private fun applyEndlessPlaybackPreference() {
+        if (!::player.isInitialized) return
+        val enabled = currentPrefs.endlessPlayback
+        if (lastEndlessPlaybackPreference == enabled) return
+        lastEndlessPlaybackPreference = enabled
+        val desiredMode = if (enabled) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        if (player.repeatMode != desiredMode) player.repeatMode = desiredMode
+        crossfadeDeckPlayer?.let { deck ->
+            if (deck.repeatMode != desiredMode) deck.repeatMode = desiredMode
         }
     }
 
@@ -568,7 +598,9 @@ class PlaybackService : MediaLibraryService() {
     private fun scheduleCrossfadeMonitor() {
         crossfadeMonitorJob?.cancel()
         val fadeMs = currentPrefs.crossfadeDurationMs
-        if (fadeMs < 120 || !player.isPlaying || player.repeatMode == Player.REPEAT_MODE_ONE || !player.hasNextMediaItem()) {
+        if (fadeMs < 120 || !player.isPlaying || player.mediaItemCount <= 1 ||
+            player.repeatMode == Player.REPEAT_MODE_ONE || !player.hasNextMediaItem()
+        ) {
             return
         }
         crossfadeMonitorJob = serviceScope.launch {
@@ -869,10 +901,14 @@ class PlaybackService : MediaLibraryService() {
                     val saved = queueRepository.getActiveSnapshot()
                     if (saved != null) {
                         player.shuffleModeEnabled = saved.isShuffled
-                        player.repeatMode = when (saved.repeatMode) {
-                            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
-                            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-                            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                        player.repeatMode = if (currentPrefs.endlessPlayback) {
+                            Player.REPEAT_MODE_ALL
+                        } else {
+                            when (saved.repeatMode) {
+                                RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                                RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                            }
                         }
                         buildMediaItemsForQueue(saved.id)
                     } else null
@@ -956,10 +992,14 @@ class PlaybackService : MediaLibraryService() {
                         val payload = buildMediaItemsForQueue(qid) ?: return@launch
                         player.setMediaItems(payload.mediaItems, payload.startIndex, payload.startPositionMs)
                         player.shuffleModeEnabled = saved.isShuffled
-                        player.repeatMode = when (saved.repeatMode) {
-                            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
-                            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-                            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                        player.repeatMode = if (currentPrefs.endlessPlayback) {
+                            Player.REPEAT_MODE_ALL
+                        } else {
+                            when (saved.repeatMode) {
+                                RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+                                RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                            }
                         }
                         player.prepare()
                         if (autoPlay) player.play() else player.pause()

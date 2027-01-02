@@ -84,7 +84,7 @@ private enum class SettingsCategory(val label: String, val keywords: String) {
     BACKGROUND("Background & Lighting", "aurora flow ribbons nebula reactive artwork palette fps motion lighting glow halo battery saver"),
     PLAYER("Player & Visualizer", "now playing layout seek bar visualizer pcm fps"),
     FLOATING_BUTTON("Floating Button", "floating music button artwork ring shape opacity glow drag reset"),
-    PLAYBACK("Playback & Audio", "equalizer eq gapless crossfade fade headphone speed pitch"),
+    PLAYBACK("Playback & Audio", "equalizer eq gapless endless playback repeat loop queue crossfade fade headphone speed pitch"),
     NAVIGATION("Navigation", "pill bar placement editor gesture swipe back"),
     LIBRARY("Library", "album grid row height artwork duplicate excluded folder rescan cache"),
     BACKUP("Backup & Data", "export restore json backup presets playlists"),
@@ -591,6 +591,14 @@ fun SettingsScreen(
                         SettingsToggle("Gapless Playback", customization.playbackPrefs.gaplessPlayback) { v ->
                             onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(gaplessPlayback = v)) }
                         }
+                        SettingsToggle("Endless Playback", customization.playbackPrefs.endlessPlayback) { v ->
+                            onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(endlessPlayback = v)) }
+                        }
+                        Text(
+                            "Automatically repeat the full queue when the last track finishes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         SettingsToggle("Resume Previous Queue On Launch", customization.playbackPrefs.resumePreviousQueueOnLaunch) { v ->
                             onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(resumePreviousQueueOnLaunch = v)) }
                         }
