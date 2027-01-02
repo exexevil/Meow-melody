@@ -224,7 +224,6 @@ class LyricsRepository(
         }
             }
         }
-    }
 
     /**
      * Fetches a user-selected LRCLIB record by ID and caches it in Room.
