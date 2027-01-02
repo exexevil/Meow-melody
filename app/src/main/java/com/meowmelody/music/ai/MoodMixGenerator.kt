@@ -46,6 +46,11 @@ object MoodMixGenerator {
             )
         }
 
+        val safeLimit = limit.coerceIn(0, tracks.size)
+        if (safeLimit == 0) {
+            return MoodMixResult(mood = mood, items = emptyList(), strategyNote = mood.filterSummary)
+        }
+
         val cues = moodCueTokens[mood].orEmpty()
         val scored = mutableListOf<MoodMixItem>()
 
@@ -157,8 +162,8 @@ object MoodMixGenerator {
 
         // Spread consecutive tracks across different artists where possible
         val remaining = sorted.toMutableList()
-        val picked = ArrayList<MoodMixItem>(limit.coerceAtMost(remaining.size))
-        while (picked.size < limit && remaining.isNotEmpty()) {
+        val picked = ArrayList<MoodMixItem>(safeLimit.coerceAtMost(remaining.size))
+        while (picked.size < safeLimit && remaining.isNotEmpty()) {
             val prevArtist = picked.lastOrNull()?.track?.artist?.lowercase(Locale.ROOT)
             val idx = if (prevArtist != null) {
                 remaining.indexOfFirst { !it.track.artist.lowercase(Locale.ROOT).equals(prevArtist) }
