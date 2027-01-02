@@ -62,6 +62,32 @@ class MoodMixGeneratorTest {
     }
 
     @Test
+    fun `negative mix limit safely returns an empty result`() {
+        val result = MoodMixGenerator.generateMix(
+            mood = MoodCategory.CHILL,
+            tracks = listOf(track(1L, "Rainy Study", genre = "Lo-Fi")),
+            limit = -1
+        )
+
+        assertTrue(result.items.isEmpty())
+    }
+
+    @Test
+    fun `mix limit never exceeds available tracks`() {
+        val library = listOf(
+            track(1L, "Rainy Study", genre = "Lo-Fi"),
+            track(2L, "Soft Chill", genre = "Ambient")
+        )
+        val result = MoodMixGenerator.generateMix(
+            mood = MoodCategory.CHILL,
+            tracks = library,
+            limit = Int.MAX_VALUE
+        )
+
+        assertTrue(result.items.size <= library.size)
+    }
+
+    @Test
     fun `empty library produces empty mood mixes safely`() {
         val mixes = MoodMixGenerator.generateAllMixes(emptyList())
         assertEquals(7, mixes.size)
