@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.meowmelody.music.domain.AppearancePreset
@@ -42,6 +43,7 @@ class PreferencesRepository(private val context: Context) {
         val SYNC_METADATA = stringPreferencesKey("sync_volume_metadata_json")
         val LAST_DESTINATION = stringPreferencesKey("last_destination_id")
         val LYRICS_TREE_URI = stringPreferencesKey("lyrics_tree_uri")
+        val ENDLESS_QUEUE_ELAPSED_MS = longPreferencesKey("endless_queue_elapsed_ms")
     }
 
     val customizationFlow: Flow<FullCustomizationState> = context.meowDataStore.data.map { prefs ->
@@ -127,6 +129,20 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setLastDestination(destinationName: String) {
         context.meowDataStore.edit { prefs ->
             prefs[Keys.LAST_DESTINATION] = destinationName
+        }
+    }
+
+    suspend fun getEndlessQueueElapsedMs(): Long {
+        return context.meowDataStore.data.first()[Keys.ENDLESS_QUEUE_ELAPSED_MS] ?: 0L
+    }
+
+    suspend fun saveEndlessQueueElapsedMs(elapsedMs: Long) {
+        context.meowDataStore.edit { prefs ->
+            if (elapsedMs <= 0L) {
+                prefs.remove(Keys.ENDLESS_QUEUE_ELAPSED_MS)
+            } else {
+                prefs[Keys.ENDLESS_QUEUE_ELAPSED_MS] = elapsedMs
+            }
         }
     }
 

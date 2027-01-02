@@ -595,7 +595,7 @@ fun SettingsScreen(
                             onUpdateCustomization { it.copy(playbackPrefs = it.playbackPrefs.copy(endlessPlayback = v)) }
                         }
                         Text(
-                            "Automatically repeat the full queue when the last track finishes.",
+                            "Keeps music playing. Single-track queues expand to your visible library; a fresh library queue is prepared after 60 minutes and starts after the current queue finishes.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
