@@ -64,7 +64,11 @@ object PerformanceTiming {
             .coerceAtLeast(0L) / 1_000_000.0
         when (token.traceKind) {
             TraceKind.SYNC -> Trace.endSection()
-            TraceKind.ASYNC -> Trace.endAsyncSection(token.name, token.cookie)
+            TraceKind.ASYNC -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Trace.endAsyncSection(token.name, token.cookie)
+                }
+            }
             TraceKind.NONE -> Unit
         }
         if (BuildConfig.DEBUG) {
