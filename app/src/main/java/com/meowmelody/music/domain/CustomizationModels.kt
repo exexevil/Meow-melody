@@ -417,6 +417,14 @@ data class AppearancePreset(
 )
 
 @Serializable
+data class LyricsBackupEntry(
+    val rawText: String,
+    val offsetMs: Long = 0L,
+    val sourceLabel: String = "Restored",
+    val updatedAtMs: Long = 0L
+)
+
+@Serializable
 data class MeowMelodyBackup(
     val version: Int = 1,
     val exportedAtMs: Long = 0L,
@@ -429,5 +437,7 @@ data class MeowMelodyBackup(
     val tags: Map<Long, String> = emptyMap(),
     val lyricsOverrides: Map<Long, String> = emptyMap(),
     val equalizerProfiles: List<EqualizerProfile> = emptyList(),
-    val excludedFolders: List<String> = emptyList()
+    val excludedFolders: List<String> = emptyList(),
+    // Version 3 preserves exact lyric timing offsets and provenance. Older backups use lyricsOverrides.
+    val lyricsCache: Map<Long, LyricsBackupEntry> = emptyMap()
 )
