@@ -28,11 +28,12 @@ internal object BackupLyricsLogic {
     fun entriesForRestore(
         lyricsCache: Map<Long, LyricsBackupEntry>,
         legacyOverrides: Map<Long, String>
-    ): Map<Long, LyricsBackupEntry> = when {
-        lyricsCache.isNotEmpty() -> lyricsCache
-        else -> legacyOverrides.mapValues { (_, rawText) ->
+    ): Map<Long, LyricsBackupEntry> {
+        val legacyEntries = legacyOverrides.mapValues { (_, rawText) ->
             LyricsBackupEntry(rawText = rawText, sourceLabel = "Restored")
         }
+        // Merge partial/mixed backups too; detailed v3 entries override their legacy raw-only form.
+        return legacyEntries + lyricsCache
     }
 }
 
