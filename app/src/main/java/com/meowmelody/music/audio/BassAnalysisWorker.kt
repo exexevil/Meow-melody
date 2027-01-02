@@ -73,7 +73,7 @@ class BassAnalysisWorker(
                     throw CancellationException("Idle analysis stopped")
                 }
 
-                if (track.id <= 0L ||
+                if (!isValidBassAnalysisTrackId(track.id) ||
                     track.durationMs < MIN_TRACK_DURATION_MS ||
                     (!track.contentUri.startsWith("content://") &&
                         !track.contentUri.startsWith("file://"))
