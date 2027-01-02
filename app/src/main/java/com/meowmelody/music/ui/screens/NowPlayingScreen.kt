@@ -404,6 +404,7 @@ fun NowPlayingScreen(
                     if (lyricsOpen) {
                         LyricsPanel(
                             lyrics = lyrics,
+                            allowBlur = performanceProfile.enableLiveBlur,
                             progressFlow = progressFlow,
                             onSeek = onSeek,
                             onEdit = { showLyricsEditor = true },
@@ -776,7 +777,8 @@ internal fun LyricsPanel(
     onSearchAlternatives: () -> Unit = {},
     searchResults: List<OnlineLyricsCandidate> = emptyList(),
     isSearchingAlternatives: Boolean = false,
-    onSelectAlternative: (OnlineLyricsCandidate) -> Unit = {}
+    onSelectAlternative: (OnlineLyricsCandidate) -> Unit = {},
+    allowBlur: Boolean = true
 ) {
     val accent = LocalMeowAccent.current
     val listState = rememberLazyListState()
@@ -810,7 +812,8 @@ internal fun LyricsPanel(
                 activeIdx
             } else {
                 val layoutInfo = listState.layoutInfo
-                val viewportCenterPx = layoutInfo.viewportSize.height / 2f
+                val viewportCenterPx =
+                    (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2f
                 layoutInfo.visibleItemsInfo.minByOrNull { item ->
                     abs(item.offset + item.size / 2f - viewportCenterPx)
                 }?.index ?: -1
@@ -824,7 +827,10 @@ internal fun LyricsPanel(
         }
 
         // Wait until the lazy list has a real viewport before computing the focus position.
-        snapshotFlow { listState.layoutInfo.viewportSize.height }.first { height -> height > 0 }
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+        }.first { viewportHeight -> viewportHeight > 0 }
 
         if (listState.layoutInfo.visibleItemsInfo.none { it.index == activeIdx }) {
             listState.animateScrollToItem(activeIdx)
@@ -836,7 +842,8 @@ internal fun LyricsPanel(
         val scrollDelta = resolveLyricsFocusScrollDelta(
             itemOffsetPx = activeItem.offset,
             itemSizePx = activeItem.size,
-            viewportHeightPx = layoutInfo.viewportSize.height
+            viewportStartOffsetPx = layoutInfo.viewportStartOffset,
+            viewportEndOffsetPx = layoutInfo.viewportEndOffset
         ) ?: return@LaunchedEffect
 
         listState.animateScrollBy(scrollDelta)
@@ -923,7 +930,7 @@ internal fun LyricsPanel(
                         }
                         val highlightPlaybackLine = isActive && focusIdx == activeIdx
                         val blurModifier = if (
-                            blurRadius > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                            allowBlur && blurRadius > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                         ) {
                             Modifier.blur(blurRadius.dp)
                         } else {

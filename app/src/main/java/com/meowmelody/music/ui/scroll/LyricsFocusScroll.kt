@@ -11,13 +11,15 @@ import kotlin.math.abs
 internal fun resolveLyricsFocusScrollDelta(
     itemOffsetPx: Int,
     itemSizePx: Int,
-    viewportHeightPx: Int,
+    viewportStartOffsetPx: Int,
+    viewportEndOffsetPx: Int,
     focusZoneFraction: Float = 0.16f
 ): Float? {
+    val viewportHeightPx = viewportEndOffsetPx - viewportStartOffsetPx
     if (itemSizePx <= 0 || viewportHeightPx <= 0 || !focusZoneFraction.isFinite()) return null
 
     val itemCenterPx = itemOffsetPx + itemSizePx / 2f
-    val viewportCenterPx = viewportHeightPx / 2f
+    val viewportCenterPx = (viewportStartOffsetPx + viewportEndOffsetPx) / 2f
     val deltaPx = itemCenterPx - viewportCenterPx
     val tolerancePx = viewportHeightPx * focusZoneFraction.coerceIn(0f, 0.45f)
 
