@@ -1,10 +1,76 @@
 package com.meowmelody.music
 
+import com.meowmelody.music.data.BackupLyricsLogic
 import com.meowmelody.music.data.BackupNameLogic
+import com.meowmelody.music.domain.LyricsBackupEntry
 import org.junit.Assert.assertEquals
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupNameLogicTest {
+
+    private val backupJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    @Test
+    fun v3LyricsBackupRoundTripsOffsetSourceAndUpdateTime() {
+        val entry = LyricsBackupEntry(
+            rawText = "[offset:-125]\\n[00:01.00]Line",
+            offsetMs = -125L,
+            sourceLabel = "Imported LRC",
+            updatedAtMs = 1_700_000_000_000L
+        )
+        val backup = com.meowmelody.music.domain.MeowMelodyBackup(
+            version = 3,
+            lyricsCache = mapOf(42L to entry)
+        )
+
+        val decoded = backupJson.decodeFromString<com.meowmelody.music.domain.MeowMelodyBackup>(
+            backupJson.encodeToString(backup)
+        )
+
+        assertEquals(entry, decoded.lyricsCache[42L])
+        assertTrue(decoded.lyricsOverrides.isEmpty())
+    }
+
+    @Test
+    fun legacyV1V2LyricsOverridesRestoreWithSafeDefaults() {
+        val restored = BackupLyricsLogic.entriesForRestore(
+            lyricsCache = emptyMap(),
+            legacyOverrides = mapOf(7L to "[00:02.00]Legacy line")
+        )
+
+        assertEquals(
+            LyricsBackupEntry(
+                rawText = "[00:02.00]Legacy line",
+                offsetMs = 0L,
+                sourceLabel = "Restored",
+                updatedAtMs = 0L
+            ),
+            restored[7L]
+        )
+    }
+
+    @Test
+    fun v3LyricsCacheTakesPrecedenceOverLegacyRawText() {
+        val detailed = LyricsBackupEntry(
+            rawText = "[00:02.00]Detailed line",
+            offsetMs = 250L,
+            sourceLabel = "Manual",
+            updatedAtMs = 123L
+        )
+        val restored = BackupLyricsLogic.entriesForRestore(
+            lyricsCache = mapOf(7L to detailed),
+            legacyOverrides = mapOf(7L to "Legacy raw text")
+        )
+
+        assertEquals(detailed, restored[7L])
+    }
 
     @Test
     fun keepsPlaylistNameWhenItIsAvailable() {
