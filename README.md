@@ -19,6 +19,12 @@
   <img src="https://img.shields.io/badge/Storage-Room%20%2B%20DataStore-795548" alt="Room and DataStore" />
 </p>
 
+<p align="center">
+  <a href="https://github.com/exexevil/Meow-melody/releases/tag/v.00.01"><strong>Download v.00.01</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/exexevil/Meow-melody/blob/main/docs/releases/v.00.01.md">Read the full release notes</a>
+</p>
+
 ---
 
 ## Overview
