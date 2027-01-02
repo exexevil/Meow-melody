@@ -194,24 +194,23 @@ class PreferencesRepository(private val context: Context) {
         fun builtInPresets(): List<AppearancePreset> = listOf(
             AppearancePreset(
                 id = "meow_glass",
-                name = "Meow Glass",
+                name = "Midnight Kawaii Glass",
                 isBuiltIn = true,
                 themeMode = ThemeMode.DARK,
                 palette = ColorPaletteConfig(
-                    primaryHex = "#E8A47C",
-                    secondaryHex = "#7AA2F7",
-                    tertiaryHex = "#9ECE6A",
-                    accentHex = "#E8A47C",
-                    highlightHex = "#F7C5A8",
-                    backgroundHex = "#0D0F14",
-                    surfaceHex = "#161A23"
+                    primaryHex = "#F2A6C9",
+                    secondaryHex = "#B5AAFF",
+                    tertiaryHex = "#91DCCB",
+                    accentHex = "#F2A6C9",
+                    highlightHex = "#FFD4E7",
+                    backgroundHex = "#08090D",
+                    surfaceHex = "#12141B"
                 ),
                 navStyle = PillStyle.GLASS_PILL,
                 playerLayout = PlayerLayoutStyle.GLASS,
-                cornerRadiusDp = 24f,
-                surfaceTransparency = 0.86f
-            ),
-            AppearancePreset(
+                cornerRadiusDp = 22f,
+                surfaceTransparency = 0.90f
+            ),            AppearancePreset(
                 id = "midnight",
                 name = "Midnight",
                 isBuiltIn = true,

@@ -87,9 +87,9 @@ data class NavConfig(
     val placement: NavPlacement = NavPlacement.FLOATING_BOTTOM,
     val indicatorStyle: PillIndicatorStyle = PillIndicatorStyle.ELASTIC_STRETCH,
     val animationCurve: NavAnimationCurve = NavAnimationCurve.SPRING_FLUID,
-    val animationSpeedMs: Int = 260,
+    val animationSpeedMs: Int = 220,
     val cornerRadiusDp: Float = 28f,
-    val heightDp: Float = 64f,
+    val heightDp: Float = 62f,
     val pillHorizontalPaddingDp: Float = 12f,
     val itemSpacingDp: Float = 4f,
     val iconSizeDp: Float = 22f,
@@ -97,8 +97,8 @@ data class NavConfig(
     val iconLabelSpacingDp: Float = 3f,
     val showLabels: Boolean = true,
     val showBorder: Boolean = true,
-    val transparency: Float = 0.86f,
-    val shadowElevationDp: Float = 12f,
+    val transparency: Float = 0.90f,
+    val shadowElevationDp: Float = 10f,
     val hapticFeedback: Boolean = true,
     val swipeNavigationEnabled: Boolean = true,
     val dragIndicatorEnabled: Boolean = true,
@@ -113,7 +113,7 @@ data class NavConfig(
         fun defaultNavItems(): List<NavItemConfig> = listOf(
             NavItemConfig(NavDestinationId.HOME, order = 0, visibleInPrimary = true),
             NavItemConfig(NavDestinationId.SONGS, order = 1, visibleInPrimary = true),
-            NavItemConfig(NavDestinationId.ALBUMS, order = 2, visibleInPrimary = true),
+            NavItemConfig(NavDestinationId.ALBUMS, order = 2, visibleInPrimary = false),
             NavItemConfig(NavDestinationId.FOLDERS, order = 3, visibleInPrimary = true),
             NavItemConfig(NavDestinationId.PLAYLISTS, order = 4, visibleInPrimary = true),
             NavItemConfig(NavDestinationId.ARTISTS, order = 5, visibleInPrimary = false),
@@ -158,13 +158,13 @@ enum class FloatingButtonShape(val displayName: String) {
 @Serializable
 data class FloatingButtonSettings(
     val enabled: Boolean = true,
-    val sizeDp: Float = 58f,
+    val sizeDp: Float = 56f,
     val shape: FloatingButtonShape = FloatingButtonShape.CIRCLE,
     val showArtwork: Boolean = true,
     val showProgressRing: Boolean = true,
     val opacity: Float = 0.96f,
-    val borderIntensity: Float = 0.35f,
-    val glowIntensity: Float = 0.30f,
+    val borderIntensity: Float = 0.30f,
+    val glowIntensity: Float = 0.18f,
     val hapticFeedback: Boolean = true,
     /** Normalized [0f..1f] coordinates inside safe usable bounds; null means default lower-right above nav. */
     val normalizedX: Float? = null,
@@ -198,15 +198,15 @@ enum class AnimatedLightingMode(val displayName: String) {
 data class GlobalBackgroundSettings(
     val enabled: Boolean = true,
     val style: GlobalBackgroundStyle = GlobalBackgroundStyle.LIQUID_AURORA,
-    val intensity: Float = 0.55f,
-    val opacity: Float = 0.42f,
+    val intensity: Float = 0.34f,
+    val opacity: Float = 0.28f,
     val colorSource: BackgroundColorSource = BackgroundColorSource.ARTWORK_AND_ACCENT,
     val artworkColorAdaptation: Boolean = true,
-    val targetFps: Int = 26,
+    val targetFps: Int = 20,
     val lowPowerMode: Boolean = false,
     val reducedMotion: Boolean = false,
     val lightingMode: AnimatedLightingMode = AnimatedLightingMode.SUBTLE,
-    val lightingIntensity: Float = 0.65f,
+    val lightingIntensity: Float = 0.48f,
     val artworkHaloEnabled: Boolean = true,
     val respectBatterySaver: Boolean = true
 )
@@ -242,10 +242,10 @@ enum class DoubleTapArtworkAction(val displayName: String) {
 data class VisualizerSettings(
     val enabled: Boolean = true,
     val style: VisualizerStyle = VisualizerStyle.SPECTRUM_BARS,
-    val barCount: Int = 28,
-    val sensitivity: Float = 1.0f,
-    val heightDp: Float = 56f,
-    val targetFps: Int = 36,
+    val barCount: Int = 24,
+    val sensitivity: Float = 0.9f,
+    val heightDp: Float = 44f,
+    val targetFps: Int = 30,
     val lowPowerMode: Boolean = false,
     val useAccentColor: Boolean = true
 )
@@ -254,9 +254,9 @@ data class VisualizerSettings(
 data class PlayerSettings(
     val layoutStyle: PlayerLayoutStyle = PlayerLayoutStyle.GLASS,
     val seekBarStyle: SeekBarStyle = SeekBarStyle.THICK_PILL,
-    val artworkCornerRadiusDp: Float = 24f,
+    val artworkCornerRadiusDp: Float = 26f,
     val artworkScale: Float = 1.0f,
-    val blurredArtworkBackground: Boolean = true,
+    val blurredArtworkBackground: Boolean = false,
     val dynamicArtworkColors: Boolean = true,
     val swipeArtworkToSkip: Boolean = true,
     val swipeDownToCollapse: Boolean = true,
@@ -269,26 +269,26 @@ data class PlayerSettings(
 
 @Serializable
 data class ColorPaletteConfig(
-    val primaryHex: String = "#E8A47C",
-    val secondaryHex: String = "#7AA2F7",
-    val tertiaryHex: String = "#9ECE6A",
-    val accentHex: String = "#E8A47C",
-    val highlightHex: String = "#F7C5A8",
-    val backgroundHex: String = "#0D0F14",
-    val surfaceHex: String = "#161A23",
-    val textPrimaryHex: String = "#F4F5F7",
-    val textSecondaryHex: String = "#9BA3B4",
-    val playerControlHex: String = "#F4F5F7",
-    val artworkOverlayHex: String = "#880D0F14",
+    val primaryHex: String = "#F2A6C9",
+    val secondaryHex: String = "#B5AAFF",
+    val tertiaryHex: String = "#91DCCB",
+    val accentHex: String = "#F2A6C9",
+    val highlightHex: String = "#FFD4E7",
+    val backgroundHex: String = "#08090D",
+    val surfaceHex: String = "#12141B",
+    val textPrimaryHex: String = "#F7F4F8",
+    val textSecondaryHex: String = "#AAA5B2",
+    val playerControlHex: String = "#FFF8FC",
+    val artworkOverlayHex: String = "#9908090D",
     val useDynamicColor: Boolean = false
 )
 
 @Serializable
 data class LayoutSettings(
-    val songRowHeightDp: Float = 66f,
-    val artworkSizeDp: Float = 48f,
+    val songRowHeightDp: Float = 64f,
+    val artworkSizeDp: Float = 44f,
     val cardCornerRadiusDp: Float = 18f,
-    val cardSpacingDp: Float = 12f,
+    val cardSpacingDp: Float = 10f,
     val albumGridColumns: Int = 2,
     val showArtworkInLists: Boolean = true,
     val showAlbumInSongRows: Boolean = true,
@@ -301,10 +301,10 @@ data class LayoutSettings(
 data class AnimationSettings(
     val enabled: Boolean = true,
     val reducedMotion: Boolean = false,
-    val screenTransitionMs: Int = 240,
+    val screenTransitionMs: Int = 200,
     val artworkTransitionEnabled: Boolean = true,
     val favoritePopAnimation: Boolean = true,
-    val playerExpandMs: Int = 300
+    val playerExpandMs: Int = 260
 )
 
 @Serializable
@@ -329,7 +329,7 @@ data class HomeSectionConfig(
 
 @Serializable
 data class PlaybackPrefs(
-    val gaplessPlayback: Boolean = true,
+    val gaplessPlayback: Boolean = false,
     /** Repeat the complete active queue indefinitely when enabled. */
     val endlessPlayback: Boolean = false,
     val crossfadeDurationMs: Int = 0,
@@ -381,9 +381,9 @@ enum class PerformanceMode(val displayName: String) {
 data class FullCustomizationState(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val palette: ColorPaletteConfig = ColorPaletteConfig(),
-    val borderOpacity: Float = 0.14f,
-    val surfaceTransparency: Float = 0.88f,
-    val globalCornerRadiusDp: Float = 20f,
+    val borderOpacity: Float = 0.16f,
+    val surfaceTransparency: Float = 0.90f,
+    val globalCornerRadiusDp: Float = 22f,
     val navConfig: NavConfig = NavConfig(),
     val playerSettings: PlayerSettings = PlayerSettings(),
     val floatingButton: FloatingButtonSettings = FloatingButtonSettings(),
@@ -392,9 +392,9 @@ data class FullCustomizationState(
     val animationSettings: AnimationSettings = AnimationSettings(),
     val homeSections: List<HomeSectionConfig> = defaultHomeSections(),
     val playbackPrefs: PlaybackPrefs = PlaybackPrefs(),
-    val performanceMode: PerformanceMode = PerformanceMode.BALANCED,
+    val performanceMode: PerformanceMode = PerformanceMode.FULL_PERFORMANCE,
     val widgetStyle: String = "GLASS",
-    val activePresetName: String = "Meow Glass"
+    val activePresetName: String = "Midnight Kawaii Glass"
 ) {
     companion object {
         fun defaultHomeSections(): List<HomeSectionConfig> = HomeSectionId.entries.mapIndexed { idx, id ->

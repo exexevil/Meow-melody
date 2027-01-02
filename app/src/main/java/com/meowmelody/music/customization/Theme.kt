@@ -26,8 +26,8 @@ import com.meowmelody.music.domain.FullCustomizationState
 import com.meowmelody.music.domain.ThemeMode
 
 val LocalMeowCustomization = staticCompositionLocalOf { FullCustomizationState() }
-val LocalMeowAccent = staticCompositionLocalOf { Color(0xFFE8A47C) }
-val LocalMeowHighlight = staticCompositionLocalOf { Color(0xFFF7C5A8) }
+val LocalMeowAccent = staticCompositionLocalOf { Color(0xFFF2A6C9) }
+val LocalMeowHighlight = staticCompositionLocalOf { Color(0xFFFFD4E7) }
 val LocalMeowIsDark = staticCompositionLocalOf { true }
 
 fun parseHexColor(hex: String?, fallback: Color): Color {
@@ -128,11 +128,11 @@ fun MeowMelodyTheme(
     val context = LocalContext.current
     val palette = customization.palette
 
-    val accent = parseHexColor(palette.accentHex, Color(0xFFE8A47C))
-    val highlight = parseHexColor(palette.highlightHex, Color(0xFFF7C5A8))
+    val accent = parseHexColor(palette.accentHex, Color(0xFFF2A6C9))
+    val highlight = parseHexColor(palette.highlightHex, Color(0xFFFFD4E7))
     val primary = parseHexColor(palette.primaryHex, accent)
-    val secondary = parseHexColor(palette.secondaryHex, Color(0xFF7AA2F7))
-    val tertiary = parseHexColor(palette.tertiaryHex, Color(0xFF9ECE6A))
+    val secondary = parseHexColor(palette.secondaryHex, Color(0xFFB5AAFF))
+    val tertiary = parseHexColor(palette.tertiaryHex, Color(0xFF91DCCB))
 
     val colorScheme: ColorScheme = if (palette.useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val base = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -140,10 +140,10 @@ fun MeowMelodyTheme(
             base.copy(background = Color.Black, surface = Color(0xFF0A0B0E))
         } else base
     } else if (isDark) {
-        val bg = if (customization.themeMode == ThemeMode.AMOLED) Color.Black else parseHexColor(palette.backgroundHex, Color(0xFF0D0F14))
-        val surface = if (customization.themeMode == ThemeMode.AMOLED) Color(0xFF0C0D10) else parseHexColor(palette.surfaceHex, Color(0xFF161A23))
-        val onBg = parseHexColor(palette.textPrimaryHex, Color(0xFFF4F5F7))
-        val onSurfaceVar = parseHexColor(palette.textSecondaryHex, Color(0xFF9BA3B4))
+        val bg = if (customization.themeMode == ThemeMode.AMOLED) Color.Black else parseHexColor(palette.backgroundHex, Color(0xFF08090D))
+        val surface = if (customization.themeMode == ThemeMode.AMOLED) Color(0xFF0C0D10) else parseHexColor(palette.surfaceHex, Color(0xFF12141B))
+        val onBg = parseHexColor(palette.textPrimaryHex, Color(0xFFF7F4F8))
+        val onSurfaceVar = parseHexColor(palette.textSecondaryHex, Color(0xFFAAA5B2))
         darkColorScheme(
             primary = primary,
             onPrimary = contrastingOnColor(primary),
