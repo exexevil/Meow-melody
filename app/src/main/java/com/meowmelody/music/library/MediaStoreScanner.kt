@@ -96,7 +96,6 @@ class MediaStoreScanner(
         }
             }
         }
-    }
 
     @RequiresApi(Build.VERSION_CODES.R)
     private suspend fun syncApi30Plus(
