@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.meowmelody.music.core.PerformanceTiming
 import com.meowmelody.music.data.AppDatabase
 import com.meowmelody.music.data.LyricsCacheEntity
 import com.meowmelody.music.domain.LibraryLogic
@@ -55,7 +56,9 @@ class LyricsRepository(
         safTreeUri = uri
     }
 
-    suspend fun loadLyricsForTrack(track: Track): TrackLyrics? = withContext(Dispatchers.IO) {
+    suspend fun loadLyricsForTrack(track: Track): TrackLyrics? =
+        PerformanceTiming.measureSuspend("Meow.Lyrics.localLookup") {
+            withContext(Dispatchers.IO) {
         // 1. Check cached / manually edited lyrics in Room
         val cached = database.extrasDao().getLyrics(track.id)
         if (cached != null && cached.rawText.isNotBlank()) {
@@ -100,6 +103,8 @@ class LyricsRepository(
             }
         }
         null
+            }
+        }
     }
 
     private fun findInSafTree(treeUri: Uri, targetNamesLower: Set<String>): Pair<String, String>? {
@@ -160,7 +165,9 @@ class LyricsRepository(
      * Searches LRCLIB by title and returns selectable records that contain lyrics.
      * Exact title matches are ordered first; non-exact results remain user-selected alternatives.
      */
-    suspend fun searchOnlineLyrics(track: Track): List<OnlineLyricsCandidate> = withContext(Dispatchers.IO) {
+    suspend fun searchOnlineLyrics(track: Track): List<OnlineLyricsCandidate> =
+        PerformanceTiming.measureSuspend("Meow.Lyrics.onlineSearch") {
+            withContext(Dispatchers.IO) {
         val preferences = context.getSharedPreferences("remote_lyrics", Context.MODE_PRIVATE)
         if (System.currentTimeMillis() < preferences.getLong("lrclib_retry_not_before_ms", 0L)) {
             return@withContext emptyList()
@@ -216,13 +223,17 @@ class LyricsRepository(
         } finally {
             connection?.disconnect()
         }
+            }
+        }
     }
 
     /**
      * Fetches a user-selected LRCLIB record by ID and caches it in Room.
      * A selected alternative intentionally replaces the current lyrics for this local track.
      */
-    suspend fun loadOnlineLyricsById(track: Track, lyricsId: Long): TrackLyrics? = withContext(Dispatchers.IO) {
+    suspend fun loadOnlineLyricsById(track: Track, lyricsId: Long): TrackLyrics? =
+        PerformanceTiming.measureSuspend("Meow.Lyrics.onlineFetch") {
+            withContext(Dispatchers.IO) {
         if (lyricsId <= 0L) return@withContext null
         var connection: HttpURLConnection? = null
         try {
@@ -262,6 +273,8 @@ class LyricsRepository(
             null
         } finally {
             connection?.disconnect()
+        }
+            }
         }
     }
 
