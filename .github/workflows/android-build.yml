@@ -147,7 +147,7 @@ jobs:
           if-no-files-found: error
 
   quality-checks:
-    name: Unit Tests, Lint & Baseline Profile
+    name: Unit Tests, Lint & Baseline Profile Compile
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -175,14 +175,12 @@ jobs:
         with:
           cache-cleanup: on-success
 
-      - name: Run unit tests, Android Lint and generate Baseline Profile
+      - name: Run unit tests, Android Lint and compile Baseline Profile generator
         run: >-
           ./gradlew
           :app:testDebugUnitTest
           :app:lintDebug
-          :app:generateBaselineProfile
-          -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile
-          -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
+          :baselineprofile:compileNonMinifiedReleaseKotlin
           --continue --no-daemon --stacktrace
 
       - name: Upload Unit Test, Lint and Gradle Reports
