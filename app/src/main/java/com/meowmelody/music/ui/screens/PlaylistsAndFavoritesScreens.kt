@@ -86,22 +86,24 @@ fun PlaylistsScreen(
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var selectedPlaylistKey by rememberSaveable { mutableStateOf<String?>(null) }
     val activeDetail = remember(selectedPlaylistKey, playlists, tracks, trackMap) {
-        when {
-            selectedPlaylistKey == null -> null
-            selectedPlaylistKey.startsWith("smart:") -> {
-                val ruleName = selectedPlaylistKey.removePrefix("smart:")
-                SmartPlaylistRule.entries.firstOrNull { it.name == ruleName }?.let { rule ->
-                    val label = rule.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
-                    label to LibraryLogic.computeSmartPlaylist(rule, tracks)
+        when (val key = selectedPlaylistKey) {
+            null -> null
+            else -> when {
+                key.startsWith("smart:") -> {
+                    val ruleName = key.removePrefix("smart:")
+                    SmartPlaylistRule.entries.firstOrNull { it.name == ruleName }?.let { rule ->
+                        val label = rule.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+                        label to LibraryLogic.computeSmartPlaylist(rule, tracks)
+                    }
                 }
-            }
-            selectedPlaylistKey.startsWith("playlist:") -> {
-                val playlistId = selectedPlaylistKey.removePrefix("playlist:").toLongOrNull()
-                playlists.firstOrNull { it.id == playlistId }?.let { playlist ->
-                    playlist.name to playlist.trackIds.mapNotNull { trackMap[it] }
+                key.startsWith("playlist:") -> {
+                    val playlistId = key.removePrefix("playlist:").toLongOrNull()
+                    playlists.firstOrNull { it.id == playlistId }?.let { playlist ->
+                        playlist.name to playlist.trackIds.mapNotNull { trackMap[it] }
+                    }
                 }
+                else -> null
             }
-            else -> null
         }
     }
     if (activeDetail != null) {

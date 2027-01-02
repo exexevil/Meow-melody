@@ -115,7 +115,7 @@ internal class MeowAiScreenState {
 internal fun rememberMeowAiScreenState(): MeowAiScreenState = remember { MeowAiScreenState() }
 
 @Composable
-fun MeowAiScreen(
+internal fun MeowAiScreen(
     tracks: List<Track>,
     currentTrack: Track?,
     aiCoordinator: OnDeviceAiCoordinator,
