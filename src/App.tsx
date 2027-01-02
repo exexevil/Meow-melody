@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
-  ArrowDown, ArrowRight, AudioLines, AudioWaveform, BadgeCheck, Battery,
-  BookOpen, Check, ChevronDown, CircleDot, Code2, Command, Cpu, Download,
+  ArrowDown, ArrowRight, AudioLines, AudioWaveform,
+  BookOpen, Check, ChevronDown, Code2, Command, Cpu, Download,
   ExternalLink, FileAudio, Github, Headphones, Heart, Layers3, Library,
-  ListMusic, LockKeyhole, Menu, Mic2, Music2, Play, Radio, Search,
+  ListMusic, Menu, Mic2, Music2, Play, Radio, Search,
   ShieldCheck, Sparkles, Volume2, WandSparkles, Waves, X, Zap,
 } from 'lucide-react';
 
