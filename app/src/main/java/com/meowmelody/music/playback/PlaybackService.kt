@@ -35,6 +35,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.meowmelody.music.MainActivity
 import com.meowmelody.music.MeowMelodyApp
+import com.meowmelody.music.core.PerformanceTiming
 import com.meowmelody.music.audio.AudioVisualizerEngine
 import com.meowmelody.music.audio.DefaultSoundEnhancementProcessor
 import com.meowmelody.music.audio.BassAnalysisRuntimeGate
@@ -550,7 +551,9 @@ class PlaybackService : MediaLibraryService() {
         val queuedUrisAtStart = currentQueueMediaUris()
         endlessSeedJob = serviceScope.launch {
             val libraryItems = try {
-                withContext(endlessQueueDispatcher) { buildVisibleLibraryMediaItems() }
+                PerformanceTiming.measureSuspend("Meow.Playback.endlessSeed") {
+                    withContext(endlessQueueDispatcher) { buildVisibleLibraryMediaItems() }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -695,7 +698,9 @@ class PlaybackService : MediaLibraryService() {
         val generation = endlessRequestGeneration
         endlessRefreshJob = serviceScope.launch {
             val items = runCatching {
-                withContext(endlessQueueDispatcher) { buildVisibleLibraryMediaItems() }
+                PerformanceTiming.measureSuspend("Meow.Playback.endlessRefresh") {
+                    withContext(endlessQueueDispatcher) { buildVisibleLibraryMediaItems() }
+                }
             }.getOrDefault(emptyList())
 
             if (generation != endlessRequestGeneration ||
@@ -727,18 +732,20 @@ class PlaybackService : MediaLibraryService() {
 
         endlessInternalPlaylistMutation = true
         try {
-            // The prior queue is already at STATE_ENDED. Install the next library cycle
-            // at its default position, rather than seeking a just-started repeated track.
-            player.setMediaItems(nextItems, 0, C.TIME_UNSET)
-            player.shuffleModeEnabled = keepShuffle
-            endlessManagedQueueIds = currentQueueMediaIds()
-            player.repeatMode = if (player.mediaItemCount <= 1) {
-                Player.REPEAT_MODE_ONE
-            } else {
-                Player.REPEAT_MODE_ALL
+            PerformanceTiming.measure("Meow.Playback.endlessCycleInstall") {
+                // The prior queue is already at STATE_ENDED. Install the next library cycle
+                // at its default position, rather than seeking a just-started repeated track.
+                player.setMediaItems(nextItems, 0, C.TIME_UNSET)
+                player.shuffleModeEnabled = keepShuffle
+                endlessManagedQueueIds = currentQueueMediaIds()
+                player.repeatMode = if (player.mediaItemCount <= 1) {
+                    Player.REPEAT_MODE_ONE
+                } else {
+                    Player.REPEAT_MODE_ALL
+                }
+                player.prepare()
+                if (resumePlayback) player.play() else player.pause()
             }
-            player.prepare()
-            if (resumePlayback) player.play() else player.pause()
         } finally {
             endlessInternalPlaylistMutation = false
         }
