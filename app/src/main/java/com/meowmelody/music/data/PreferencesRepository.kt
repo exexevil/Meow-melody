@@ -210,7 +210,8 @@ class PreferencesRepository(private val context: Context) {
                 playerLayout = PlayerLayoutStyle.GLASS,
                 cornerRadiusDp = 22f,
                 surfaceTransparency = 0.90f
-            ),            AppearancePreset(
+            ),
+            AppearancePreset(
                 id = "midnight",
                 name = "Midnight",
                 isBuiltIn = true,
