@@ -182,6 +182,7 @@ jobs:
           :app:lintDebug
           :app:generateBaselineProfile
           -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile
+          -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
           --continue --no-daemon --stacktrace
 
       - name: Upload Unit Test, Lint and Gradle Reports

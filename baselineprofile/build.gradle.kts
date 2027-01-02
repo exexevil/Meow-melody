@@ -16,6 +16,12 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Keep Java and Kotlin bytecode targets aligned with the app module.
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
     // Baseline Profile collection needs a real instrumented Android device.
     // Use a reproducible Gradle Managed Device in CI instead of relying on
     // an attached/connected device that GitHub-hosted runners do not provide.
@@ -32,6 +38,12 @@ android {
     }
 
     targetProjectPath = ":app"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 baselineProfile {
