@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.imageLoader
 import com.meowmelody.music.core.AppContainer
+import com.meowmelody.music.core.PerformanceTiming
 import com.meowmelody.music.audio.AudioEffectsHardwareState
 import com.meowmelody.music.audio.BassAnalysisScheduler
 import com.meowmelody.music.core.PerformanceProfile
@@ -148,7 +149,7 @@ class MainActivity : ComponentActivity() {
 
     private var pendingExternalAudioUri: Uri? = null
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState: Bundle?) = PerformanceTiming.measure("Meow.Startup.activityCreate") {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -165,7 +166,8 @@ class MainActivity : ComponentActivity() {
         splashScreen.setKeepOnScreenCondition { !isCustomizationReady }
 
         lifecycleScope.launch {
-            try {
+            PerformanceTiming.measureSuspend("Meow.Startup.appearanceHydration") {
+                try {
                 val hydrated = withContext(Dispatchers.IO) {
                     withTimeoutOrNull(StartupLogic.INITIAL_HYDRATION_TIMEOUT_MS) {
                         container.preferences.customizationFlow.first()
@@ -182,6 +184,7 @@ class MainActivity : ComponentActivity() {
                 Log.w(TAG, "Could not hydrate saved appearance; using defaults", error)
             } finally {
                 isCustomizationReady = true
+            }
             }
         }
 
