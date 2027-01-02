@@ -7,6 +7,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 
+/** MediaStore primary IDs are positive; secondary-volume IDs are intentionally negative. */
+internal fun isValidBassAnalysisTrackId(trackId: Long): Boolean = trackId != 0L
+
 /**
  * Atomic private-app cache. Profiles are deliberately stored outside Room so this feature
  * does not need to alter or migrate the user's music-library database.
@@ -23,7 +26,7 @@ class BassProfileStore(context: Context) {
     }
 
     fun readValid(trackId: Long, modifiedSec: Long, sizeBytes: Long): BassAnalysisProfile? {
-        if (trackId <= 0L) return null
+        if (!isValidBassAnalysisTrackId(trackId)) return null
         val baseFile = File(directory, "$trackId.json")
         if (!baseFile.isFile) return null
 
@@ -40,7 +43,7 @@ class BassProfileStore(context: Context) {
     }
 
     fun write(profile: BassAnalysisProfile) {
-        require(profile.trackId > 0L)
+        require(isValidBassAnalysisTrackId(profile.trackId))
         if (!directory.exists() && !directory.mkdirs()) {
             throw IllegalStateException("Could not create bass profile cache directory")
         }
@@ -58,7 +61,7 @@ class BassProfileStore(context: Context) {
     }
 
     fun delete(trackId: Long) {
-        if (trackId > 0L) {
+        if (isValidBassAnalysisTrackId(trackId)) {
             runCatching { AtomicFile(File(directory, "$trackId.json")).delete() }
         }
     }
