@@ -274,7 +274,6 @@ class LyricsRepository(
         }
             }
         }
-    }
 
     private fun normalizeLyricsTitle(value: String): String =
         Normalizer.normalize(value.trim(), Normalizer.Form.NFKC)
