@@ -16,8 +16,8 @@ class BaselineProfileGenerator {
     fun startup() = baselineProfileRule.collect(
         packageName = "com.meowmelody.music"
     ) {
-        uiAutomator {
-            startApp("com.meowmelody.music")
-        }
+        // MacrobenchmarkScope provides these actions directly; no UiAutomator wrapper is needed.
+        pressHome()
+        startActivityAndWait()
     }
 }

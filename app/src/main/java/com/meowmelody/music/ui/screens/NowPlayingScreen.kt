@@ -1,14 +1,20 @@
 package com.meowmelody.music.ui.screens
 
+import android.os.Build
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,13 +59,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -103,8 +110,12 @@ import com.meowmelody.music.ui.lighting.ArtworkPaletteCache
 import com.meowmelody.music.ui.lighting.LightingMath
 import com.meowmelody.music.ui.lighting.rememberSystemLightingConstraints
 import com.meowmelody.music.ui.theme.KawaiiPlayerTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import com.meowmelody.music.ui.scroll.currentMeowFlingBehavior
+import com.meowmelody.music.ui.scroll.resolveLyricsFocusScrollDelta
+import kotlin.math.abs
 
 @Composable
 fun NowPlayingScreen(
@@ -393,6 +404,7 @@ fun NowPlayingScreen(
                     if (lyricsOpen) {
                         LyricsPanel(
                             lyrics = lyrics,
+                            allowBlur = performanceProfile.enableLiveBlur,
                             progressFlow = progressFlow,
                             onSeek = onSeek,
                             onEdit = { showLyricsEditor = true },
@@ -765,18 +777,26 @@ internal fun LyricsPanel(
     onSearchAlternatives: () -> Unit = {},
     searchResults: List<OnlineLyricsCandidate> = emptyList(),
     isSearchingAlternatives: Boolean = false,
-    onSelectAlternative: (OnlineLyricsCandidate) -> Unit = {}
+    onSelectAlternative: (OnlineLyricsCandidate) -> Unit = {},
+    allowBlur: Boolean = true
 ) {
     val accent = LocalMeowAccent.current
     val listState = rememberLazyListState()
     val progress by progressFlow.collectAsStateWithLifecycle()
-    var lastManualScrollMs by remember { mutableLongStateOf(0L) }
+    val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+    var autoScrollPausedByUser by remember(lyrics?.trackId) { mutableStateOf(false) }
     var showAlternativesDialog by remember { mutableStateOf(false) }
     LaunchedEffect(searchResults) { if (searchResults.isNotEmpty()) showAlternativesDialog = true }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            lastManualScrollMs = System.currentTimeMillis()
+    // Pause auto-follow only for real touch dragging. Programmatic scroll animations and
+    // playback-driven flings must never be mistaken for manual input.
+    LaunchedEffect(isUserDragging, lyrics?.trackId) {
+        if (isUserDragging) {
+            autoScrollPausedByUser = true
+        } else if (autoScrollPausedByUser) {
+            snapshotFlow { listState.isScrollInProgress }.first { scrolling -> !scrolling }
+            delay(1_800L)
+            autoScrollPausedByUser = false
         }
     }
 
@@ -784,17 +804,49 @@ internal fun LyricsPanel(
         if (lyrics != null) LibraryLogic.findActiveLyricIndex(lyrics, progress.positionMs) else -1
     }
 
-    LaunchedEffect(activeIdx) {
-        val recentlyScrolledManually = (System.currentTimeMillis() - lastManualScrollMs) < 3_000L
-        val activeLineAlreadyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == activeIdx }
-        if (
-            activeIdx >= 0 &&
-            !activeLineAlreadyVisible &&
-            !listState.isScrollInProgress &&
-            !recentlyScrolledManually
-        ) {
-            listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+    // During playback, focus the active timed line. While the user browses manually (or
+    // the lyrics are unsynced), focus the row nearest the viewport center instead.
+    val focusIdx by remember(listState, activeIdx, autoScrollPausedByUser, lyrics?.isSynced) {
+        derivedStateOf {
+            if (lyrics?.isSynced == true && activeIdx >= 0 && !autoScrollPausedByUser) {
+                activeIdx
+            } else {
+                val layoutInfo = listState.layoutInfo
+                val viewportCenterPx =
+                    (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2f
+                layoutInfo.visibleItemsInfo.minByOrNull { item ->
+                    abs(item.offset + item.size / 2f - viewportCenterPx)
+                }?.index ?: -1
+            }
         }
+    }
+
+    LaunchedEffect(lyrics?.trackId, lyrics?.lines?.size, activeIdx, autoScrollPausedByUser) {
+        if (lyrics?.isSynced != true || activeIdx < 0 || autoScrollPausedByUser) {
+            return@LaunchedEffect
+        }
+
+        // Wait until the lazy list has a real viewport before computing the focus position.
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+        }.first { viewportHeight -> viewportHeight > 0 }
+
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == activeIdx }) {
+            listState.animateScrollToItem(activeIdx)
+        }
+
+        val layoutInfo = listState.layoutInfo
+        val activeItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+            ?: return@LaunchedEffect
+        val scrollDelta = resolveLyricsFocusScrollDelta(
+            itemOffsetPx = activeItem.offset,
+            itemSizePx = activeItem.size,
+            viewportStartOffsetPx = layoutInfo.viewportStartOffset,
+            viewportEndOffsetPx = layoutInfo.viewportEndOffset
+        ) ?: return@LaunchedEffect
+
+        listState.animateScrollBy(scrollDelta)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -843,31 +895,67 @@ internal fun LyricsPanel(
                 }
             }
         } else {
-            LazyColumn(
-                flingBehavior = currentMeowFlingBehavior(),
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                itemsIndexed(lyrics.lines, key = { idx, line -> "${idx}_${line.timestampMs ?: -1L}" }, contentType = { _, _ -> "lyric_line" }) { idx, line ->
-                    val isActive = idx == activeIdx
-                    Text(
-                        text = line.text,
-                        fontSize = if (isActive) 22.sp else 17.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isActive) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = line.timestampMs != null) {
-                                line.timestampMs?.let { onSeek(it) }
-                            }
-                            .padding(vertical = 4.dp, horizontal = 8.dp)
-                    )
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                // Symmetric edge padding lets the first and last synced lines reach the
+                // same center focus position as lines in the middle of the lyric list.
+                val focusEdgePadding = if (lyrics.isSynced) {
+                    (maxHeight / 2f - 20.dp).coerceAtLeast(0.dp)
+                } else {
+                    0.dp
                 }
-                item(contentType = "spacer") { Spacer(modifier = Modifier.height(40.dp)) }
+
+                LazyColumn(
+                    flingBehavior = currentMeowFlingBehavior(),
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = focusEdgePadding),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    itemsIndexed(lyrics.lines, key = { idx, line -> "${idx}_${line.timestampMs ?: -1L}" }, contentType = { _, _ -> "lyric_line" }) { idx, line ->
+                        val isActive = idx == activeIdx
+                        val isFocusLine = idx == focusIdx
+                        val distanceFromFocus = if (focusIdx >= 0) abs(idx - focusIdx) else Int.MAX_VALUE
+                        val blurRadius = when {
+                            focusIdx < 0 || isFocusLine -> 0f
+                            distanceFromFocus == 1 -> 1.2f
+                            distanceFromFocus <= 3 -> 2.0f
+                            else -> 3.0f
+                        }
+                        val inactiveAlpha = when {
+                            isFocusLine -> 0.92f
+                            distanceFromFocus == 1 -> 0.68f
+                            distanceFromFocus <= 3 -> 0.52f
+                            else -> 0.38f
+                        }
+                        val highlightPlaybackLine = isActive && focusIdx == activeIdx
+                        val blurModifier = if (
+                            allowBlur && blurRadius > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        ) {
+                            Modifier.blur(blurRadius.dp)
+                        } else {
+                            Modifier
+                        }
+
+                        Text(
+                            text = line.text,
+                            fontSize = if (highlightPlaybackLine) 22.sp else 17.sp,
+                            fontWeight = if (highlightPlaybackLine) FontWeight.Bold else FontWeight.Normal,
+                            color = if (highlightPlaybackLine) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = inactiveAlpha),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(blurModifier)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (highlightPlaybackLine) accent.copy(alpha = 0.10f) else Color.Transparent)
+                                .clickable(enabled = line.timestampMs != null) {
+                                    line.timestampMs?.let { onSeek(it) }
+                                }
+                                .padding(vertical = 8.dp, horizontal = 12.dp)
+                        )
+                    }
+                    item(contentType = "spacer") { Spacer(modifier = Modifier.height(40.dp)) }
+                }
             }
         }
     }
