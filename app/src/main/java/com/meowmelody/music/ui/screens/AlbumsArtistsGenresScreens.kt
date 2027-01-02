@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,10 +73,10 @@ fun AlbumsScreen(
     onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
     onToggleHide: (Track) -> Unit = {}
 ) {
-    var selectedAlbum by remember { mutableStateOf<Album?>(null) }
+    var selectedAlbumId by rememberSaveable { mutableStateOf<Long?>(null) }
     val layout = LocalMeowCustomization.current.layoutSettings
 
-    val activeAlbum = selectedAlbum
+    val activeAlbum = albums.firstOrNull { it.id == selectedAlbumId }
     if (activeAlbum != null) {
         CollectionDetailView(
             title = activeAlbum.title,
@@ -83,7 +84,7 @@ fun AlbumsScreen(
             artworkUri = activeAlbum.artworkUri,
             tracks = activeAlbum.tracks,
             currentTrackId = currentTrackId,
-            onBack = { selectedAlbum = null },
+            onBack = { selectedAlbumId = null },
             onPlayTracks = onPlayTracks,
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
@@ -144,7 +145,7 @@ fun AlbumsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .clickable { selectedAlbum = album }
+                            .clickable { selectedAlbumId = album.id }
                     ) {
                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             ArtworkImage(album.artworkUri, album.title, cornerRadius = 12.dp, modifier = Modifier.size(56.dp))
@@ -166,7 +167,7 @@ fun AlbumsScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(albums, key = { it.id }, contentType = { "album_card" }) { album ->
-                    AlbumCard(album = album, onClick = { selectedAlbum = album })
+                    AlbumCard(album = album, onClick = { selectedAlbumId = album.id })
                 }
             }
         }
@@ -186,8 +187,8 @@ fun ArtistsScreen(
     onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
     onToggleHide: (Track) -> Unit = {}
 ) {
-    var selectedArtist by remember { mutableStateOf<Artist?>(null) }
-    val active = selectedArtist
+    var selectedArtistName by rememberSaveable { mutableStateOf<String?>(null) }
+    val active = artists.firstOrNull { it.name == selectedArtistName }
     if (active != null) {
         CollectionDetailView(
             title = active.name,
@@ -195,7 +196,7 @@ fun ArtistsScreen(
             artworkUri = active.artworkUri,
             tracks = active.tracks,
             currentTrackId = currentTrackId,
-            onBack = { selectedArtist = null },
+            onBack = { selectedArtistName = null },
             onPlayTracks = onPlayTracks,
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
@@ -235,7 +236,7 @@ fun ArtistsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .clickable { selectedArtist = artist }
+                            .clickable { selectedArtistName = artist.name }
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             ArtworkImage(artist.artworkUri, artist.name, cornerRadius = 28.dp, modifier = Modifier.size(52.dp))
@@ -269,10 +270,10 @@ fun GenresScreen(
     onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
     onToggleHide: (Track) -> Unit = {}
 ) {
-    var selectedGenre by remember { mutableStateOf<GenreGroup?>(null) }
+    var selectedGenreName by rememberSaveable { mutableStateOf<String?>(null) }
     val accent = LocalMeowAccent.current
 
-    val active = selectedGenre
+    val active = genres.firstOrNull { it.name == selectedGenreName }
     if (active != null) {
         CollectionDetailView(
             title = active.name,
@@ -280,7 +281,7 @@ fun GenresScreen(
             artworkUri = active.artworkUri,
             tracks = active.tracks,
             currentTrackId = currentTrackId,
-            onBack = { selectedGenre = null },
+            onBack = { selectedGenreName = null },
             onPlayTracks = onPlayTracks,
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
@@ -322,7 +323,7 @@ fun GenresScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(20.dp))
-                            .clickable { selectedGenre = genre }
+                            .clickable { selectedGenreName = genre.name }
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(genre.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

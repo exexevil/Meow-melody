@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,10 +83,27 @@ fun PlaylistsScreen(
     onToggleHide: (Track) -> Unit = {}
 ) {
     val accent = LocalMeowAccent.current
-    var showCreate by remember { mutableStateOf(false) }
-    var selectedPlaylist by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
-
-    val activeDetail = selectedPlaylist
+    var showCreate by rememberSaveable { mutableStateOf(false) }
+    var selectedPlaylistKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeDetail = remember(selectedPlaylistKey, playlists, tracks, trackMap) {
+        when {
+            selectedPlaylistKey == null -> null
+            selectedPlaylistKey.startsWith("smart:") -> {
+                val ruleName = selectedPlaylistKey.removePrefix("smart:")
+                SmartPlaylistRule.entries.firstOrNull { it.name == ruleName }?.let { rule ->
+                    val label = rule.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+                    label to LibraryLogic.computeSmartPlaylist(rule, tracks)
+                }
+            }
+            selectedPlaylistKey.startsWith("playlist:") -> {
+                val playlistId = selectedPlaylistKey.removePrefix("playlist:").toLongOrNull()
+                playlists.firstOrNull { it.id == playlistId }?.let { playlist ->
+                    playlist.name to playlist.trackIds.mapNotNull { trackMap[it] }
+                }
+            }
+            else -> null
+        }
+    }
     if (activeDetail != null) {
         CollectionDetailView(
             title = activeDetail.first,
@@ -93,7 +111,7 @@ fun PlaylistsScreen(
             artworkUri = activeDetail.second.firstOrNull()?.artworkUri,
             tracks = activeDetail.second,
             currentTrackId = currentTrackId,
-            onBack = { selectedPlaylist = null },
+            onBack = { selectedPlaylistKey = null },
             onPlayTracks = onPlayTracks,
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
@@ -140,7 +158,7 @@ fun PlaylistsScreen(
                             color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(18.dp))
-                                .clickable { selectedPlaylist = label to itemsList }
+                                .clickable { selectedPlaylistKey = "smart:${rule.name}" }
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                                 Text(label, fontWeight = FontWeight.SemiBold)
@@ -174,7 +192,7 @@ fun PlaylistsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .clickable { selectedPlaylist = pl.name to plTracks }
+                            .clickable { selectedPlaylistKey = "playlist:${pl.id}" }
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),

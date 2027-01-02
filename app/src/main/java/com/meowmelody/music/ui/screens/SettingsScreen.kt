@@ -48,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,9 +117,9 @@ fun SettingsScreen(
     onClearLyricsFolder: () -> Unit = {},
 ) {
     val accent = LocalMeowAccent.current
-    var showSavePresetDialog by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(SettingsCategory.ALL) }
+    var showSavePresetDialog by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.ALL) }
     val allPresets = remember(customPresets) { PreferencesRepository.builtInPresets() + customPresets }
 
     val query = searchQuery.trim().lowercase()
@@ -828,7 +829,7 @@ fun SettingsScreen(
     }
 
     if (showSavePresetDialog) {
-        var name by remember { mutableStateOf("") }
+        var name by rememberSaveable { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showSavePresetDialog = false },
             title = { Text("Save Appearance Preset") },

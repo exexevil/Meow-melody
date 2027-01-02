@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,10 +59,10 @@ fun FoldersScreen(
     onPlayNext: (Track) -> Unit = { track -> onAddToQueue(listOf(track)) },
     onToggleHide: (Track) -> Unit = {}
 ) {
-    var selectedFolder by remember { mutableStateOf<FolderNode?>(null) }
+    var selectedFolderPath by rememberSaveable { mutableStateOf<String?>(null) }
     val accent = LocalMeowAccent.current
 
-    val active = selectedFolder
+    val active = folders.firstOrNull { it.path == selectedFolderPath }
     if (active != null) {
         CollectionDetailView(
             title = active.name,
@@ -69,7 +70,7 @@ fun FoldersScreen(
             artworkUri = active.artworkUri,
             tracks = active.tracks,
             currentTrackId = currentTrackId,
-            onBack = { selectedFolder = null },
+            onBack = { selectedFolderPath = null },
             onPlayTracks = onPlayTracks,
             onToggleFavorite = onToggleFavorite,
             onAddToQueue = onAddToQueue,
@@ -113,7 +114,7 @@ fun FoldersScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .clickable { selectedFolder = folder }
+                            .clickable { selectedFolderPath = folder.path }
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
