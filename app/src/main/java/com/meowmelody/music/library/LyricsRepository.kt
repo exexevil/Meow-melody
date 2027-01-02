@@ -322,11 +322,15 @@ class LyricsRepository(
     }
 
     suspend fun importLyricsFromUri(trackId: Long, uri: Uri): Result<TrackLyrics> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val stream = context.contentResolver.openInputStream(uri)
                 ?: error("Unable to open selected lyrics file")
             val text = stream.use { LyricsTextReader.readUtf8(it) }
-            saveManualLyrics(trackId, text, offsetMs = 0L, sourceLabel = "Imported LRC")
+            Result.success(saveManualLyrics(trackId, text, offsetMs = 0L, sourceLabel = "Imported LRC"))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
         }
     }
 }
