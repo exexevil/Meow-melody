@@ -10,8 +10,7 @@ import {
 const REPO = 'https://github.com/exexevil/Meow-melody';
 const ACTIONS = REPO + '/actions';
 const CI = REPO + '/actions/workflows/android-build.yml';
-const RELEASES = REPO + '/releases';
-const LATEST = REPO + '/releases/latest';
+const DOWNLOAD = REPO + '/releases/latest/download/Meow.Melody.apk';
 const LICENSE_NOTE = 'No LICENSE file is currently present in this repository.';
 
 const features = [
@@ -97,7 +96,7 @@ function App() {
         </nav>
         <div className="header-actions">
           <a className="button button-quiet header-github" href={REPO}><Github size={16} /> GitHub <ExternalLink size={13} /></a>
-          <a className="button button-primary header-download" href={LATEST}><Download size={16} /> Get the app</a>
+          <a className="button button-primary header-download" href={DOWNLOAD}><Download size={16} /> Get the app</a>
           <button className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-label={menuOpen ? 'Close menu' : 'Open menu'}>{menuOpen ? <X /> : <Menu />}</button>
         </div>
       </header>
@@ -109,7 +108,7 @@ function App() {
             <h1>Every track.<br /><span>Closer to you.</span></h1>
             <p className="hero-lede">A thoughtful Android music player for the collection you already own. Rich playback, meaningful personalisation and helpful on-device intelligence — without turning your listening into a cloud service.</p>
             <div className="hero-actions">
-              <a className="button button-primary button-large" href={LATEST}><Download size={17} /> Explore downloads <ArrowRight size={16} /></a>
+              <a className="button button-primary button-large" href={DOWNLOAD}><Download size={17} /> Explore downloads <ArrowRight size={16} /></a>
               <a className="button button-outline button-large" href={REPO}><Github size={17} /> View source</a>
             </div>
             <div className="hero-proof"><span><Check size={14} /> Local-first listening</span><span><Check size={14} /> On-device AI tools</span><span><Check size={14} /> Android native</span></div>
@@ -201,7 +200,7 @@ function App() {
         <section className="section section-wrap" id="build">
           <div className="section-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> DOWNLOAD & DEVELOPMENT</div><h2>Choose your next step.</h2></div><p>Use GitHub for source inspection, automated builds, and published releases. Check the run status before relying on an artifact.</p></div>
           <div className="download-grid">
-            <article className="download-card download-primary"><div className="download-icon"><Download /></div><span className="download-label">FOR LISTENERS</span><h3>Get Meow Melody</h3><p>Open the GitHub Releases page to find packages that have been published by the project owner.</p><a className="button button-primary" href={LATEST}>View latest release <ArrowRight size={16} /></a><small>Release availability depends on published tags and assets.</small></article>
+            <article className="download-card download-primary"><div className="download-icon"><Download /></div><span className="download-label">FOR LISTENERS</span><h3>Get Meow Melody</h3><p>Download the latest published Android APK directly with one tap.</p><a className="button button-primary" href={DOWNLOAD}>Start Download <ArrowRight size={16} /></a><small>Direct APK download · Latest published version.</small></article>
             <article className="download-card"><div className="download-icon"><Zap /></div><span className="download-label">FOR TESTERS</span><h3>Try a CI build</h3><p>Debug APK artifacts are uploaded by successful Android CI workflow runs. Sign in to GitHub if required to download an artifact.</p><a className="button button-outline" href={CI}>Open Android CI <ExternalLink size={15} /></a><small>CI artifacts are temporary and are not the same as Releases.</small></article>
             <article className="download-card"><div className="download-icon"><Code2 /></div><span className="download-label">FOR DEVELOPERS</span><h3>Explore the source</h3><p>Review the Kotlin application, supporting lyrics API, web explorer, tests and build workflows.</p><a className="button button-outline" href={REPO}>Browse repository <Github size={15} /></a><small>Public source visibility does not grant a reuse license.</small></article>
           </div>
@@ -213,7 +212,7 @@ function App() {
         <section className="closing-cta"><div className="section-wrap closing-inner"><div className="closing-icon"><Headphones size={25} /></div><div><div className="eyebrow">YOUR MUSIC, YOUR WAY</div><h2>Make room for the music.</h2><p>Explore Meow Melody, inspect the implementation and follow development on GitHub.</p></div><a className="button button-light" href={REPO}>Explore Meow Melody <ArrowRight size={16} /></a></div></section>
       </main>
 
-      <footer className="site-footer"><div className="section-wrap footer-main"><a className="brand footer-brand" href="#top"><span className="brand-mark"><AudioWaveform size={22} /></span><span><strong>meow melody</strong><small>LISTEN YOUR WAY</small></span></a><p>A local-first Android music player.<br />Built for personal listening and control.</p><div className="footer-links"><a href={REPO}>GitHub <ExternalLink size={13} /></a><a href={ACTIONS}>Builds <ExternalLink size={13} /></a><a href={RELEASES}>Releases <ExternalLink size={13} /></a><a href={REPO + '/blob/main/README.md'}>Documentation <ExternalLink size={13} /></a></div></div><div className="section-wrap footer-bottom"><span>© {new Date().getFullYear()} Meow Melody · Independent Android project</span><span>Made for the music you already own.</span></div></footer>
+      <footer className="site-footer"><div className="section-wrap footer-main"><a className="brand footer-brand" href="#top"><span className="brand-mark"><AudioWaveform size={22} /></span><span><strong>meow melody</strong><small>LISTEN YOUR WAY</small></span></a><p>A local-first Android music player.<br />Built for personal listening and control.</p><div className="footer-links"><a href={REPO}>GitHub <ExternalLink size={13} /></a><a href={ACTIONS}>Builds <ExternalLink size={13} /></a><a href={DOWNLOAD}>Start Download <Download size={13} /></a><a href={REPO + '/blob/main/README.md'}>Documentation <ExternalLink size={13} /></a></div></div><div className="section-wrap footer-bottom"><span>© {new Date().getFullYear()} Meow Melody · Independent Android project</span><span>Made for the music you already own.</span></div></footer>
     </div>
   );
 }
