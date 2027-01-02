@@ -1,9 +1,5 @@
 package com.meowmelody.music.audio
 
-import android.content.Context
-import android.media.AudioDeviceCallback
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -26,12 +22,11 @@ data class AudioEffectsHardwareState(
     val virtualizerSupported: Boolean = false,
     val loudnessSupported: Boolean = false,
     val reverbSupported: Boolean = false,
+    // Intentional fixed policy: app-side output effects treat every active route as speaker output.
     val currentOutput: AudioOutputTarget = AudioOutputTarget.SPEAKER
 )
 
-class AudioEffectsManager(context: Context) {
-
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+class AudioEffectsManager {
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
@@ -44,25 +39,6 @@ class AudioEffectsManager(context: Context) {
 
     private val _hardwareState = MutableStateFlow(AudioEffectsHardwareState())
     val hardwareState: StateFlow<AudioEffectsHardwareState> = _hardwareState.asStateFlow()
-
-    private val deviceCallback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            refreshOutputDevice()
-        }
-
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-            refreshOutputDevice()
-        }
-    }
-
-    init {
-        // Audio services and device callbacks are OEM-managed capabilities. If the service
-        // is unavailable or registration fails, keep the player usable with speaker defaults.
-        audioManager?.let { manager ->
-            runCatching { manager.registerAudioDeviceCallback(deviceCallback, null) }
-        }
-        refreshOutputDevice()
-    }
 
     fun attachToSession(sessionId: Int) {
         if (sessionId <= 0 || sessionId == activeSessionId) return
@@ -163,27 +139,6 @@ class AudioEffectsManager(context: Context) {
         }
     }
 
-    private fun refreshOutputDevice() {
-        // Protect the complete OEM audio query, not just getDevices(): device metadata access
-        // can also fail on vendor implementations during route changes or cold startup.
-        val output = runCatching {
-            val devices = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
-            when {
-                devices.any {
-                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-                } -> AudioOutputTarget.BLUETOOTH
-                devices.any {
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-                } -> AudioOutputTarget.WIRED
-                else -> AudioOutputTarget.SPEAKER
-            }
-        }.getOrDefault(AudioOutputTarget.SPEAKER)
-        _hardwareState.value = _hardwareState.value.copy(currentOutput = output)
-    }
-
     private fun releaseEffects() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
@@ -216,9 +171,6 @@ class AudioEffectsManager(context: Context) {
 
     /** Final application-scope cleanup. Call only when the manager itself is no longer used. */
     fun release() {
-        audioManager?.let { manager ->
-            runCatching { manager.unregisterAudioDeviceCallback(deviceCallback) }
-        }
         detachFromSession()
     }
 }

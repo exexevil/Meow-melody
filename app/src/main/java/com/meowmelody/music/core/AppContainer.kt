@@ -30,7 +30,7 @@ class AppContainer(context: Context) {
     val backupManager: BackupManager by lazy { BackupManager(appContext, database, preferences) }
     val playlistExporter: PlaylistExporter by lazy { PlaylistExporter(appContext) }
 
-    private val audioEffectsManagerDelegate = lazy { AudioEffectsManager(appContext) }
+    private val audioEffectsManagerDelegate = lazy { AudioEffectsManager() }
     val audioEffectsManager: AudioEffectsManager get() = audioEffectsManagerDelegate.value
 
     private val visualizerEngineDelegate = lazy { AudioVisualizerEngine() }
