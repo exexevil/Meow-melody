@@ -107,7 +107,7 @@ private data class KawaiiParticleSeed(
 )
 
 /**
- * Dreamy, pastel Kawaii Anime full-screen Now Playing player content.
+ * Black Kawaii Anime full-screen Now Playing player content with soft pastel accents.
  * Rendered ONLY inside [com.meowmelody.music.ui.theme.KawaiiPlayerTheme] within NowPlayingScreen.
  * Adapts automatically to [PerformanceProfile.tier] and [PlayerSettings.kawaiiReducedMotion].
  */
@@ -399,7 +399,7 @@ fun KawaiiNowPlayingContent(
                                 frameStepMs = motionCfg.frameStepMs,
                                 accentColor = palette.babyBlue,
                                 bowColor = palette.pastelPink,
-                                outlineColor = palette.inkPrimary,
+                                outlineColor = palette.mascotOutline,
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .offset(x = (-6).dp, y = 18.dp)

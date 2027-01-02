@@ -1,7 +1,7 @@
 package com.meowmelody.music.ui.theme
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -9,27 +9,33 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.meowmelody.music.core.DeviceTier
 
+/**
+ * Black Kawaii palette: a near-black plum atmosphere with bright pastel accents.
+ * The player remains unmistakably Kawaii without using a light/white canvas.
+ */
 @Immutable
 data class KawaiiPalette(
-    val backgroundTop: Color = Color(0xFFFFEEF6),
-    val backgroundMid: Color = Color(0xFFF3EBFF),
-    val backgroundBottom: Color = Color(0xFFEAF6FF),
-    val cardSurface: Color = Color(0xE8FFF9FC),
-    val cardBorder: Color = Color(0xFFFFC2DC),
-    val pastelPink: Color = Color(0xFFFF85B3),
-    val pastelPinkSoft: Color = Color(0xFFFFC2DA),
-    val lavender: Color = Color(0xFFC0A3FF),
-    val babyBlue: Color = Color(0xFF9ED4FF),
-    val peach: Color = Color(0xFFFFC3A3),
-    val mint: Color = Color(0xFF9CEAD0),
-    val cream: Color = Color(0xFFFFF8F2),
-    val inkPrimary: Color = Color(0xFF3E2447),
-    val inkSecondary: Color = Color(0xFF7A5A85),
-    val buttonPrimary: Color = Color(0xFFFF7BAC),
-    val buttonOnPrimary: Color = Color(0xFFFFFFFF),
-    val heartColor: Color = Color(0xFFFF6EA8),
-    val starColor: Color = Color(0xFFFFCE73),
-    val cloudColor: Color = Color(0xCCFFFFFF)
+    val backgroundTop: Color = Color(0xFF08070C),
+    val backgroundMid: Color = Color(0xFF100B18),
+    val backgroundBottom: Color = Color(0xFF070A10),
+    val cardSurface: Color = Color(0xF0181420),
+    val cardBorder: Color = Color(0x66F29BCB),
+    val pastelPink: Color = Color(0xFFFF8CB9),
+    val pastelPinkSoft: Color = Color(0xFFD96F9B),
+    val lavender: Color = Color(0xFFB89CFF),
+    val babyBlue: Color = Color(0xFF86D3FF),
+    val peach: Color = Color(0xFFFFB38F),
+    val mint: Color = Color(0xFF8EE7CC),
+    val cream: Color = Color(0xFF28202C),
+    val inkPrimary: Color = Color(0xFFFFF5FB),
+    val inkSecondary: Color = Color(0xFFD1BFD2),
+    val buttonPrimary: Color = Color(0xFFFF84B4),
+    val buttonOnPrimary: Color = Color(0xFF301321),
+    val heartColor: Color = Color(0xFFFF84B4),
+    val starColor: Color = Color(0xFFFFD47F),
+    val cloudColor: Color = Color(0x42FFF3FA),
+    // The mascot has cream fur, so its outline must stay dark even though UI text is light.
+    val mascotOutline: Color = Color(0xFF513448)
 )
 
 @Immutable
@@ -43,23 +49,32 @@ data class KawaiiMotionConfig(
 
 val LocalKawaiiPalette = staticCompositionLocalOf { KawaiiPalette() }
 
-private val KawaiiMaterialColors = lightColorScheme(
-    primary = Color(0xFFFF7BAC),
-    onPrimary = Color(0xFFFFFFFF),
-    secondary = Color(0xFFC0A3FF),
-    onSecondary = Color(0xFF3E2447),
-    tertiary = Color(0xFF9ED4FF),
-    background = Color(0xFFFFEEF6),
-    onBackground = Color(0xFF3E2447),
-    surface = Color(0xFFFFF9FC),
-    onSurface = Color(0xFF3E2447),
-    surfaceVariant = Color(0xFFF6E7F2),
-    onSurfaceVariant = Color(0xFF7A5A85)
+private val KawaiiMaterialColors = darkColorScheme(
+    primary = Color(0xFFFF84B4),
+    onPrimary = Color(0xFF301321),
+    primaryContainer = Color(0xFF5D2946),
+    onPrimaryContainer = Color(0xFFFFD8E8),
+    secondary = Color(0xFFB89CFF),
+    onSecondary = Color(0xFF241634),
+    secondaryContainer = Color(0xFF3A2B54),
+    onSecondaryContainer = Color(0xFFE9DDFF),
+    tertiary = Color(0xFF86D3FF),
+    onTertiary = Color(0xFF102738),
+    tertiaryContainer = Color(0xFF1A4256),
+    onTertiaryContainer = Color(0xFFCDEEFF),
+    background = Color(0xFF08070C),
+    onBackground = Color(0xFFFFF5FB),
+    surface = Color(0xFF181420),
+    onSurface = Color(0xFFFFF5FB),
+    surfaceVariant = Color(0xFF282130),
+    onSurfaceVariant = Color(0xFFD1BFD2),
+    outline = Color(0xFF94758D),
+    outlineVariant = Color(0xFF51424F)
 )
 
 /**
  * Pure, unit-testable helper adapting Kawaii ambient effects to hardware tier
- * and user reduced-motion preference so low-RAM phones (e.g. realme C31) stay silky smooth.
+ * and user reduced-motion preference so low-RAM phones stay responsive.
  */
 fun resolveKawaiiMotionConfig(
     tier: DeviceTier,
@@ -110,7 +125,7 @@ fun resolveKawaiiMotionConfig(
 }
 
 /**
- * Strictly isolated pastel MaterialTheme wrapper for the Kawaii Anime Player.
+ * Isolated dark MaterialTheme wrapper for the Kawaii Anime Player.
  * Applied ONLY inside NowPlayingScreen when PlayerThemeStyle.KAWAII_ANIME is active.
  */
 @Composable
