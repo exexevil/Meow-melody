@@ -10,6 +10,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import androidx.room.withTransaction
+import com.meowmelody.music.core.PerformanceTiming
 import com.meowmelody.music.data.AppDatabase
 import com.meowmelody.music.data.PreferencesRepository
 import com.meowmelody.music.data.TrackEntity
@@ -57,7 +58,9 @@ class MediaStoreScanner(
 
     suspend fun syncIfNeeded(): Result<Int> = scanLibrary(forceFullRescan = false)
 
-    suspend fun scanLibrary(forceFullRescan: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun scanLibrary(forceFullRescan: Boolean = false): Result<Int> =
+        PerformanceTiming.measureSuspend("Meow.Library.mediaStoreScan") {
+            withContext(Dispatchers.IO) {
         // Do not silently drop a requested full rescan when another incremental scan is active.
         // In particular, folder-filter changes do not alter MediaStore generations.
         scanMutex.lock()
@@ -90,6 +93,8 @@ class MediaStoreScanner(
             Result.failure(err)
         } finally {
             scanMutex.unlock()
+        }
+            }
         }
     }
 
