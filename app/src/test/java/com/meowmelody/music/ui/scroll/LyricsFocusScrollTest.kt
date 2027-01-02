@@ -22,7 +22,7 @@ class LyricsFocusScrollTest {
         assertEquals(
             180f,
             resolveLyricsFocusScrollDelta(
-                itemOffsetPx = 520,
+                itemOffsetPx = 440,
                 itemSizePx = 80,
                 viewportHeightPx = 600
             )!!,
@@ -35,7 +35,7 @@ class LyricsFocusScrollTest {
         assertEquals(
             -180f,
             resolveLyricsFocusScrollDelta(
-                itemOffsetPx = 0,
+                itemOffsetPx = 90,
                 itemSizePx = 60,
                 viewportHeightPx = 600
             )!!,
