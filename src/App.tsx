@@ -96,7 +96,7 @@ function App() {
         </nav>
         <div className="header-actions">
           <a className="button button-quiet header-github" href={REPO}><Github size={16} /> GitHub <ExternalLink size={13} /></a>
-          <a className="button button-primary header-download" href={DOWNLOAD}><Download size={16} /> Get the app</a>
+          <a className="button button-primary header-download" href={DOWNLOAD}><Download size={16} /> Start Download</a>
           <button className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-label={menuOpen ? 'Close menu' : 'Open menu'}>{menuOpen ? <X /> : <Menu />}</button>
         </div>
       </header>
@@ -108,7 +108,7 @@ function App() {
             <h1>Every track.<br /><span>Closer to you.</span></h1>
             <p className="hero-lede">A thoughtful Android music player for the collection you already own. Rich playback, meaningful personalisation and helpful on-device intelligence — without turning your listening into a cloud service.</p>
             <div className="hero-actions">
-              <a className="button button-primary button-large" href={DOWNLOAD}><Download size={17} /> Explore downloads <ArrowRight size={16} /></a>
+              <a className="button button-primary button-large" href={DOWNLOAD}><Download size={17} /> Start Download <ArrowRight size={16} /></a>
               <a className="button button-outline button-large" href={REPO}><Github size={17} /> View source</a>
             </div>
             <div className="hero-proof"><span><Check size={14} /> Local-first listening</span><span><Check size={14} /> On-device AI tools</span><span><Check size={14} /> Android native</span></div>
