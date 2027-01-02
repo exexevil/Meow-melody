@@ -9,6 +9,9 @@
   <a href="https://github.com/exexevil/Meow-melody/actions/workflows/android-build.yml">
     <img src="https://github.com/exexevil/Meow-melody/actions/workflows/android-build.yml/badge.svg?branch=main" alt="Android CI" />
   </a>
+  <a href="https://meow-melody.vercel.app">
+    <img src="https://img.shields.io/badge/Website-Official%20Site-2563EB?style=flat" alt="Official website" />
+  </a>
   <img src="https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white" alt="Android" />
   <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
@@ -36,6 +39,7 @@ These web components are separate from the native Android player. The Android ap
 | Item | Current source configuration |
 |---|---|
 | Android application | Meow Melody |
+| Official website | [meow-melody.vercel.app](https://meow-melody.vercel.app) |
 | Application ID | `com.meowmelody.music` |
 | Native language | Kotlin |
 | UI framework | Jetpack Compose + Material 3 |
