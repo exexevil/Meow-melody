@@ -4,17 +4,53 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#101114" />
-    <meta name="description" content="Meow Melody is a local-first native Android music player with Media3 playback, offline AI tools, audio visualisation, customisation, widgets and optional online lyrics." />
-    <meta name="keywords" content="Meow Melody, Android music player, offline music player, Kotlin, Jetpack Compose, Media3, local music, on-device AI" />
+    <meta name="description" content="Meow Melody is a local-first Android music player with Media3 playback, on-device music tools, audio visualisation, customisation and optional online lyrics." />
+    <meta name="keywords" content="Meow Melody, Android music player, Kotlin, Jetpack Compose, Media3, local music, on-device AI" />
     <meta property="og:title" content="Meow Melody — Your music, your space" />
-    <meta property="og:description" content="A thoughtful Android music player for the collection you already own. Rich playback, on-device intelligence and deep personalisation." />
+    <meta property="og:description" content="A thoughtful Android music player for your own collection. Rich playback, on-device intelligence and deep personalisation." />
     <meta property="og:type" content="website" />
-    <meta property="og:image" content="https://github.com/exexevil/Meow-melody/raw/main/README.md" />
     <meta name="twitter:card" content="summary" />
     <title>Meow Melody — Your music, your space</title>
+    <style>
+      :root { color-scheme: dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #101114; color: #f4f1ed; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-width: 320px; min-height: 100%; background: #101114; }
+      #boot-fallback { min-height: 100vh; min-height: 100svh; display: grid; place-items: center; padding: 28px 20px; background: radial-gradient(ellipse at 75% 20%, #7c4c4325, transparent 42%), #101114; }
+      .boot-card { width: min(100%, 680px); padding: clamp(26px, 6vw, 48px); border: 1px solid #ffffff18; border-radius: 24px; background: linear-gradient(145deg, #1d1e24, #15161a); box-shadow: 0 28px 90px #0008; }
+      .boot-brand { display: inline-flex; align-items: center; gap: 12px; color: #efb38f; font-size: 12px; letter-spacing: .18em; font-weight: 700; text-transform: uppercase; }
+      .boot-mark { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid #e9a47f66; border-radius: 13px; background: #e9a47f16; font-size: 21px; }
+      .boot-card h1 { margin: 34px 0 14px; max-width: 560px; font-size: clamp(38px, 8vw, 64px); line-height: 1.02; letter-spacing: -.06em; }
+      .boot-card h1 span { color: #e9a47f; }
+      .boot-card p { max-width: 560px; color: #b8b6bb; font-size: 15px; line-height: 1.8; }
+      .boot-actions { display: flex; flex-wrap: wrap; gap: 11px; margin-top: 26px; }
+      .boot-actions a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 17px; border: 1px solid #ffffff24; border-radius: 9px; color: #f4f1ed; font-size: 13px; font-weight: 700; text-decoration: none; }
+      .boot-actions a:first-child { color: #241710; background: #e9a47f; border-color: #e9a47f; }
+      .boot-note { margin-top: 28px; color: #85848b; font-size: 11px; }
+      .site-runtime-error { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #101114; color: #f4f1ed; font-family: system-ui, sans-serif; }
+      .site-runtime-error__card { max-width: 560px; padding: 32px; border: 1px solid #ffffff20; border-radius: 18px; background: #1a1b20; }
+      .site-runtime-error__eyebrow { color: #e9a47f; font: 700 11px monospace; letter-spacing: .14em; }
+      .site-runtime-error h1 { font-size: 32px; line-height: 1.1; }
+      .site-runtime-error p { color: #b8b6bb; line-height: 1.7; }
+      .site-runtime-error__actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+      .site-runtime-error__actions a, .site-runtime-error__actions button { padding: 11px 15px; border: 1px solid #e9a47f; border-radius: 8px; background: #e9a47f; color: #241710; font: 700 13px system-ui; text-decoration: none; cursor: pointer; }
+      .site-runtime-error__actions a { background: transparent; color: #f4f1ed; border-color: #ffffff30; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main id="boot-fallback">
+        <section class="boot-card" aria-labelledby="boot-title">
+          <div class="boot-brand"><span class="boot-mark" aria-hidden="true">♫</span> Meow Melody</div>
+          <h1 id="boot-title">Every track.<br /><span>Closer to you.</span></h1>
+          <p>A thoughtful Android music player for the collection you already own. Rich playback, meaningful personalisation and helpful on-device music tools.</p>
+          <div class="boot-actions">
+            <a href="https://github.com/exexevil/Meow-melody/releases/latest">Explore downloads</a>
+            <a href="https://github.com/exexevil/Meow-melody">View source</a>
+          </div>
+          <div class="boot-note">Your music. Your space. Local-first listening.</div>
+        </section>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
