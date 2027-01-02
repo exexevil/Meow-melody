@@ -7,6 +7,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.meowmelody.music.core.AppContainer
+import com.meowmelody.music.core.PerformanceTiming
 import com.meowmelody.music.data.TrackEntity
 import com.meowmelody.music.data.TrackUserMetaEntity
 import com.meowmelody.music.data.toDomain
@@ -134,6 +135,7 @@ class LibraryViewModel(
         container.database.trackDao().observeAllUserMeta().distinctUntilChanged()
     ) { trackEntities, userMetaEntities -> trackEntities to userMetaEntities }
         .transform { (trackEntities, userMetaEntities) ->
+        PerformanceTiming.measureSuspend("Meow.Library.deriveSnapshot") {
         val metaMap = HashMap<Long, TrackUserMetaEntity>(userMetaEntities.size * 2 + 1)
         var structuralMetaHash = 1
         var favoritesHash = 1
@@ -260,6 +262,7 @@ class LibraryViewModel(
             searchIndex = cache.searchIndex,
             isLoaded = true
         ))
+        }
     }
         .flowOn(Dispatchers.Default)
         .stateIn(
