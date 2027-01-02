@@ -42,10 +42,6 @@ class AppContainer(context: Context) {
     // Strictly lazy-initialized so cold startup allocates zero AI state unless opened by the user
     val aiCoordinator: OnDeviceAiCoordinator by lazy { OnDeviceAiCoordinator(appContext, database) }
 
-    val defaultPerformanceProfile: PerformanceProfile by lazy {
-        DevicePerformance.resolveProfile(appContext, PerformanceMode.AUTO)
-    }
-
     fun resolvePerformanceProfile(mode: PerformanceMode): PerformanceProfile {
         return DevicePerformance.resolveProfile(appContext, mode)
     }
